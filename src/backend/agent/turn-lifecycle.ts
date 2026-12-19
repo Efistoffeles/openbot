@@ -108,7 +108,7 @@ import { CAPACITY_CAUSE, modelAtCapacity, retryNoticeCause } from "./codex-error
 import { type ContextCompaction, compactsOnRequest } from "./context-compaction";
 import type { ConversationRuntime } from "./conversation-runtime";
 import type { StoppedMediaJob, StoppedMediaNotMade } from "./credit-media-tools";
-import { type AcknowledgedRequest, HANDOFF_START, isPastedTextFile } from "./delivery-content";
+import { type AcknowledgedRequest, HANDOFF_START, informationalTaskTurn, isPastedTextFile } from "./delivery-content";
 import type { DeltaBuffer } from "./delta-buffer";
 import {
   type AgentStop,
@@ -755,6 +755,7 @@ export interface TurnHooks {
   keepTurnsRead(agentId: string, turnIds: readonly string[], waitingSince: string | null): void;
   keepThreadTurnsRead(agentId: string, threadId: string, turnIds: readonly string[], waitingSince: string | null): void;
   taskFailed(taskId: string, message: string, link?: string): void;
+  followUpsFailed(taskId: string, deliveries: readonly QueueDelivery[], reason: string): ReadonlyMap<string, string>;
   followUpMessages(agentId: string, messages: readonly ConversationMessage[]): void;
   followUpResults(agentId: string, messages: readonly ConversationMessage[]): void;
   reminderFailed(ref: ReminderReference): void;
@@ -2955,6 +2956,7 @@ export class TurnLifecycle {
     compactionFailure: string | null,
     mayBeFinished: boolean,
     workContinues: boolean,
+    failedSilently: boolean,
   ): boolean {
     const running = this.#runningTurns.get(turnId);
     if (
@@ -3037,7 +3039,9 @@ export class TurnLifecycle {
       dropEmptyAttempts(messages, turnId);
       return false;
     }
-    const notesSteps = NO_ANSWER_CHECKED_PROVIDERS.has(source.provider);
+    const taskUpdate = informationalTaskTurn(deliveries);
+    if (taskUpdate && !failedSilently && !running.acted && !this.#reportedFailures.has(turnId)) return false;
+    const notesSteps = taskUpdate || NO_ANSWER_CHECKED_PROVIDERS.has(source.provider);
     if (!notesSteps && source.provider !== "cursor") return false;
     if (deliveries.every(({ delivery }) => this.#mailbox.answersHandledRequest(delivery.id))) {
       logger.info("A turn for another teammate result to a handled request ended quietly.", {
@@ -3313,7 +3317,12 @@ export class TurnLifecycle {
     if (
       !this.#noAnswerNoticeThread(agentId, threadId) ||
       !(ownRequest || afterTeammateReply) ||
-      messages.some((message) => message.turnId === turnId && showsOutput(message)) ||
+      messages.some(
+        (message) =>
+          message.turnId === turnId &&
+          showsOutput(message) &&
+          !deliveries.some((item) => item.informationalTaskUpdate && item.delivery.id === message.id),
+      ) ||
       (!workedBesidesReaction &&
         deliveries.some(
           ({ delivery }) => this.#mailbox.reactionFor(agentId, delivery.id, { kind: "agent", agentId }) !== null,
@@ -4537,6 +4546,7 @@ export class TurnLifecycle {
               getString(turn, "compactionFailure"),
               turn?.mayBeFinished === true,
               turn?.workContinues === true,
+              silentFailure,
             ));
         const status =
           ((reported === "failed" && this.#quietEmptyAnswers.has(turnId)) ||
@@ -6674,7 +6684,9 @@ export class TurnLifecycle {
         settles &&
         running?.acted === false &&
         writesNoAnswer(snapshot, turnId) &&
-        (this.#ownTaskReports(deliveries) || this.#continuesOnlyClosedWaits(deliveries));
+        (this.#ownTaskReports(deliveries) ||
+          this.#continuesOnlyClosedWaits(deliveries) ||
+          (reportedError === undefined && running.narration === null && informationalTaskTurn(deliveries)));
       if (silentUpdate) dropEmptyAttempts(snapshot.messages, turnId);
       const includesRoutine = deliveries.some(({ delivery }) => delivery.sender.kind === "routine");
       const heldAnswer = routineRun ? answerBeforeContinuation(snapshot.messages, deliveries, turnId) : undefined;
@@ -6962,6 +6974,17 @@ export class TurnLifecycle {
       if (deliveries.length > 0) {
         const terminal = outcome === "failed" ? "failed" : outcome === "interrupted" ? "interrupted" : "completed";
         const resulted: DeliveryContext[] = [];
+        const followUpFailures =
+          terminal === "failed" && laneTaskId !== null && !continuation
+            ? this.#hooks.followUpsFailed(
+                laneTaskId,
+                deliveries.map(({ delivery }) => delivery),
+                failure ??
+                  failover?.message ??
+                  compactionFailure?.message ??
+                  sourceText("error.backend.taskMessageFailed"),
+              )
+            : null;
         for (const delivery of deliveries) {
           this.#refusedRetries.delete(delivery.delivery.id);
           this.#failoverRetries.delete(delivery.delivery.id);
@@ -6974,7 +6997,8 @@ export class TurnLifecycle {
             continue;
           }
           const reason =
-            terminal === "failed" && failure
+            followUpFailures?.get(delivery.delivery.id) ??
+            (terminal === "failed" && failure
               ? this.#hooks.redactMcp(failure)
               : terminal === "completed" &&
                   reportedFailure !== undefined &&
@@ -6982,7 +7006,7 @@ export class TurnLifecycle {
                 ? this.#hooks.redactMcp(reportedFailure)
                 : terminal === "interrupted" && this.#openRoutineRun(delivery.delivery.id)
                   ? routineStopReason
-                  : null;
+                  : null);
           if (terminal === "failed" && delivery.delivery.sender.kind === "routine")
             this.#hooks.routineRunFailureCause?.(delivery.delivery.id, failureCause ?? classifyFailure(failure));
           yield* this.#mailbox.markTerminal(delivery.delivery.id, terminal, reason).pipe(toTurnOperationFailed);

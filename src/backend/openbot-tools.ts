@@ -859,7 +859,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: MESSAGE_TASK_TOOL,
     description:
-      "Send a follow-up to a task you started. It runs after its current turn; its answer shows here. An archived task opens again.",
+      "Send a follow-up to a task you started. It runs after its current turn; its answer shows here. Set expectsReply false only for information needing no action or reply. An archived task opens again.",
     shape: messageTaskToolSchema.shape,
   },
   {

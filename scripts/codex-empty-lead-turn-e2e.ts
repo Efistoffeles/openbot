@@ -70,7 +70,9 @@ type FakeCall =
   | { tool: "send_to_channel"; arguments: { channelId: string; text: string; recipientAgentIds: string[] } }
   | { tool: "start_task"; arguments: { title: string; brief: string } };
 
-const calls = (...items: FakeCall[]) => `<<CALLS${JSON.stringify(items)}CALLS>>`;
+const calls = (
+  ...items: (FakeCall | { tool: "message_task"; arguments: { taskId: string; text: string; expectsReply?: boolean } })[]
+) => `<<CALLS${JSON.stringify(items)}CALLS>>`;
 
 const FAKE_CODEX = fakeCodexProgram({
   logPath: fakeLog,
@@ -2685,6 +2687,50 @@ try {
     const turns = fakeTurns().filter((turn) => turn.kind === "report" && turn.mode === mode);
     assert.equal(turns.length, 0, "The steered report starts no turn of its own.");
     return { steers };
+  });
+
+  await check("only an informational task follow-up can end quietly without an answer or action", async () => {
+    const task = agents.listTasks(lead.id).tasks.find((item) => item.title === "REPORT-SILENT mode:report-quiet");
+    assert.ok(task);
+    const followUp = async (text: string, expectsReply?: boolean) => {
+      const since = events.length;
+      const before = fakeTurns().length;
+      await runCauseEffect(
+        agents.sendMessage({
+          agentId: lead.id,
+          text: calls({ tool: "message_task", arguments: { taskId: task.id, text, expectsReply } }),
+        }),
+      );
+      const turn = await waitFor("the task follow-up to start", () =>
+        fakeTurns()
+          .slice(before)
+          .find((item) => item.kind === "empty" || item.kind === "step-empty" || item.kind === "step-fail"),
+      );
+      const updated = await waitFor("the follow-up to finish", () =>
+        agents.listTasks(lead.id).tasks.find((item) => item.id === task.id && item.state === "idle"),
+      );
+      await waitFor("the lead to finish", () =>
+        agents.listQueue(lead.id).deliveries.every((item) => ended(item.status)),
+      );
+      const announced = events
+        .slice(since)
+        .some((event) => event.type === "thread-turn-completed" && event.turn.turnId === turn.turnId);
+      return { outcome: updated.outcome, error: updated.error, announced };
+    };
+    const quiet = await followUp("EMPTY-TURN", false);
+    assert.deepEqual(quiet, { outcome: "completed", error: null, announced: false });
+    const worked = await followUp("STEP-THEN-EMPTY", false);
+    assert.equal(worked.announced, true);
+    assert.ok(agents.readTask(lead.id, task.id).messages.some((message) => message.text === NO_ANSWER_AFTER_STEPS));
+    const failed = await followUp("STEP-THEN-FAIL", false);
+    assert.equal(failed.outcome, "failed");
+    assert.ok(failed.error?.includes(task.title));
+    assert.ok(failed.error?.includes("The upstream service refused the call."));
+    const required = await followUp("EMPTY-TURN");
+    assert.equal(required.outcome, "failed");
+    assert.ok(required.error?.includes(task.title));
+    assert.ok(required.error?.includes(NO_ANSWER));
+    return { quiet, worked, failed, required };
   });
 
   await check("an empty turn for a task report that a teammate waits for does not end quietly", async () => {
