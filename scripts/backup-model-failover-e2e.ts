@@ -16,8 +16,10 @@ import {
   MODEL_SWITCH_ITEM_TYPES,
 } from "@openbot/contracts/ipc";
 import { isDynamicRecord } from "@openbot/contracts/runtime-values";
+import { translateFor } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { redactPostText } from "@openbot/logging";
+import { notificationForAgentEvent } from "@openbot/team-client/agent-notifications";
 import { Effect, Result } from "effect";
 import { z } from "zod";
 import { PARTIAL_LIST_RECHECK_MS } from "../src/backend/acp-flavor";
@@ -141,6 +143,7 @@ const { AgentStore } = await import("../src/backend/agent-store");
 const { ClaudeAgentClient } = await import("../src/backend/claude-client");
 const { CodexAppServerClient } = await import("../src/backend/app-server-client");
 const { runCauseEffect } = await import("../src/backend/effect-boundary");
+const { RATE_LIMIT_RETRY_METHOD } = await import("../src/backend/agent/usage-limit-gate");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 const { ProviderAccountStore } = await import("../src/backend/agent/provider-account-store");
@@ -687,6 +690,16 @@ function execute(thread, params, reply) {
         finish("completed");
       };
       return release();
+    }
+    const answeredThen = /answered-then-(capacity|rate-limit)/.exec(current)?.[1];
+    if (answeredThen) {
+      const stop = () => {
+        if (!fs.existsSync(${JSON.stringify(heldTurnFile)})) return setTimeout(stop, 25);
+        if (answeredThen === "rate-limit") return notify(${JSON.stringify(RATE_LIMIT_RETRY_METHOD)}, { turnId, message: "Too Many Requests" });
+        const error = { message: "Reconnecting... 2/5", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: "Selected model is at capacity. Please try a different model." };
+        notify("error", { turnId, error, willRetry: true });
+      };
+      return stop();
     }
     if (current.includes("capacity-")) {
       const error = { message: "Reconnecting... 2/5", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: "Selected model is at capacity. Please try a different model." };
@@ -2424,6 +2437,65 @@ try {
     assert.deepEqual(errorsFor(agent.id, since), [], "No capacity error shows.");
     return outcome;
   });
+
+  for (const cause of ["capacity", "rate-limit"] as const)
+    await check(`a ${cause} hand-off after a teammate reply sends no failure notification`, async () => {
+      await rm(heldTurnFile, { force: true });
+      await restart();
+      const requester = await createCodex(`Requester ${cause}`);
+      const askTeammate = codexTools;
+      assert.ok(askTeammate, "The requester ran a turn.");
+      const responder = await createCodex(`Responder ${cause}`, automaticBackups);
+      const earlierTools = codexTools;
+      const since = events.length;
+      const { deliveries } = await askTeammate("send_message", {
+        recipientAgentIds: [responder.id],
+        text: `answered-then-${cause}`,
+        expectsReply: true,
+      });
+      const requestId = deliveries[0]?.id;
+      assert.ok(requestId, "The request has a delivery.");
+      const answer = await waitFor("the responder to start", () => (codexTools === earlierTools ? null : codexTools));
+      await waitFor("the request to run", () => mailbox.getDelivery(requestId)?.delivery.status === "running");
+      const request = mailbox.getDelivery(requestId)?.delivery;
+      assert.ok(request, "The request is in the mailbox.");
+      await answer(
+        "send_message",
+        {
+          recipientAgentIds: [requester.id],
+          text: "Result sent.",
+          replyToMessageId: request.messageId,
+          expectsReply: false,
+        },
+        true,
+      );
+      const replies = () =>
+        service.listQueue(requester.id).deliveries.filter((entry) => entry.replyToMessageId === request.messageId);
+      await waitFor("the requester to receive the reply", () => replies()[0]?.status === "completed");
+      writeFileSync(heldTurnFile, "release");
+      const ended = await waitFor("the responder to stop", () =>
+        events.slice(since).find((event) => event.type === "turn-completed" && event.agentId === responder.id),
+      );
+      assert.ok(ended.type === "turn-completed");
+      assert.equal(ended.status, "failed", "The turn keeps its failure.");
+      assert.ok(service.getRuntimeSnapshot().failedTurns.some(({ turnId }) => turnId === ended.turnId));
+      assert.ok(errorsFor(responder.id, since).length > 0, "The chat shows the error.");
+      assert.equal(mailbox.getDelivery(requestId)?.delivery.status, "completed", "The request is complete.");
+      assert.equal(
+        notificationForAgentEvent(ended, service.listAgents(), translateFor("en"), "all"),
+        null,
+        "No failure notification goes out for an answered request.",
+      );
+      const next = await send(responder.id, "Next request.");
+      assert.equal(next.status, "completed", `The backup runs the next request: ${next.error}`);
+      assert.equal(agentOf(responder.id).provider, "claude", "The responder is on its backup model.");
+      assert.deepEqual(
+        replies().map(({ text }) => text),
+        ["Result sent."],
+        "The requester gets one reply.",
+      );
+      return { request: "completed", replies: replies().length, status: ended.status, quiet: ended.quiet };
+    });
 
   await check("a silent turn that did no work moves to the backup model", async () => {
     await restart();

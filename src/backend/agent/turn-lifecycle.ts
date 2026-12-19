@@ -7279,6 +7279,7 @@ export class TurnLifecycle {
         !turnShowsResult &&
         selfStartedTurn(running, deliveries) &&
         !(laneTaskId !== null && this.#hooks.startedThread(agentId, laneTaskId));
+      const answeredBeforeHandOff = ownLane && answeredOnly && failover?.movesToBackup;
       this.#noteGreetingTurn(
         turnId,
         deliveries.map(({ delivery }) => delivery.id),
@@ -7291,7 +7292,11 @@ export class TurnLifecycle {
         status: outcome,
         origin: deliveries[0]?.delivery.sender.kind ?? "unknown",
         ...(stopReason ? { endReason: stopReason } : {}),
-        ...((quiet && heldAnswer === undefined) || failedReminder || onlyHiddenAnswer || stoppedInCheck
+        ...((quiet && heldAnswer === undefined) ||
+        failedReminder ||
+        onlyHiddenAnswer ||
+        stoppedInCheck ||
+        answeredBeforeHandOff
           ? { quiet: true as const }
           : {}),
         ...(continuation ? { continues: true as const } : {}),
