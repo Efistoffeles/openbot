@@ -838,7 +838,7 @@ function ranTool(turn: AcpTurn): boolean {
 }
 
 function ignoreEmptyAnswer(turn: AcpTurn, pattern: RegExp | undefined, reply: string): boolean {
-  if (!turn.receivedOutput && !turn.answerOptional) return false;
+  if (!turn.receivedOutput && !turn.answerOptional && turn.allowEmptyTaskUpdate !== true) return false;
   return pattern?.test(reply) === true;
 }
 
