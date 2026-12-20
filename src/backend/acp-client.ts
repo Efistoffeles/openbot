@@ -57,6 +57,7 @@ import {
   type AcpRetryCause,
   type AcpRetryNotice,
   PARTIAL_LIST_RECHECK_MS,
+  shownFailureDetail,
 } from "./acp-flavor";
 import {
   foldAcpSubagentTool,
@@ -6572,7 +6573,7 @@ function dataHttpStatus(data: unknown): number | null {
 }
 
 function refusalReason(error: unknown): string {
-  return (error instanceof RequestError && failureDetail(error)) || failureText(error);
+  return shownFailureDetail((error instanceof RequestError && failureDetail(error)) || failureText(error));
 }
 
 function failureText(error: unknown): string {
