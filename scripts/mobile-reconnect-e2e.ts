@@ -1,4 +1,4 @@
-import { mock } from "bun:test";
+import { mock, spyOn } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { sourceText } from "@openbot/i18n/source";
@@ -225,16 +225,12 @@ interface ReconnectHold {
 }
 type CreateReconnectHold = (onEnd: () => void, limitMs?: number) => ReconnectHold;
 
-function isReconnectHoldModule(
-  value: unknown,
-): value is { createReconnectHold: CreateReconnectHold; RECONNECT_HOLD_LIMIT_MS: number } {
+function isReconnectHoldModule(value: unknown): value is { createReconnectHold: CreateReconnectHold } {
   return (
     typeof value === "object" &&
     value !== null &&
     "createReconnectHold" in value &&
-    typeof value.createReconnectHold === "function" &&
-    "RECONNECT_HOLD_LIMIT_MS" in value &&
-    typeof value.RECONNECT_HOLD_LIMIT_MS === "number"
+    typeof value.createReconnectHold === "function"
   );
 }
 
@@ -250,7 +246,7 @@ const RECONNECT_HOLD_MODULE = join(
 );
 const reconnectHoldModule = await import(RECONNECT_HOLD_MODULE);
 if (!isReconnectHoldModule(reconnectHoldModule)) throw new Error("reconnect-hold.ts does not export the hold.");
-const { createReconnectHold, RECONNECT_HOLD_LIMIT_MS } = reconnectHoldModule;
+const { createReconnectHold } = reconnectHoldModule;
 
 function changeAppState(state: string) {
   appState.current = state;
@@ -277,12 +273,16 @@ async function dropWhile(state: "active" | "inactive", limitMs?: number) {
   attempted = Promise.withResolvers<void>();
   statuses.length = 0;
   changeAppState(state);
+  const timers = spyOn(globalThis, "setTimeout");
   hold.startWhileInactive();
+  const holdLimitMs = timers.mock.calls.at(-1)?.[1] ?? 0;
+  timers.mockRestore();
   if (hold.held()) recovery.setActive(false);
   recovery.offline(new Error("The other client took the session."));
   return {
     recovery,
     hold,
+    holdLimitMs,
     statuses,
     attempts: () => attempts,
     nextAttempt: (withinMs: number) =>
@@ -324,7 +324,16 @@ async function reconnectHolds() {
   const afterCancel = await left.nextAttempt(HOLD_TEST_LIMIT_MS * 2);
   left.recovery.dispose();
   appState.current = "active";
-  return { duringHold, onReturn, afterReturn, whileActive, beforeLimit, afterLimit, afterCancel };
+  return {
+    limitMs: shared.holdLimitMs,
+    duringHold,
+    onReturn,
+    afterReturn,
+    whileActive,
+    beforeLimit,
+    afterLimit,
+    afterCancel,
+  };
 }
 
 function addressRead(): Promise<void> {
@@ -598,8 +607,8 @@ async function run() {
   );
   check(
     "an app that stays inactive connects after the limit",
-    holds.beforeLimit === null && holds.afterLimit === true && RECONNECT_HOLD_LIMIT_MS > SHARE_SEND_LIMIT_MS,
-    { ...holds, limitMs: RECONNECT_HOLD_LIMIT_MS },
+    holds.beforeLimit === null && holds.afterLimit === true && holds.limitMs > SHARE_SEND_LIMIT_MS,
+    holds,
   );
   check("a cancelled hold starts no connection", holds.afterCancel === null, holds);
 

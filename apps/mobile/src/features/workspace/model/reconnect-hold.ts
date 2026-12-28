@@ -3,9 +3,9 @@ import { AppState } from "react-native";
 const SHARE_PREPARE_LIMIT_MS = 90_000;
 const SHARE_MESSAGE_LIMIT_MS = 30_000;
 const SHARE_CLOSE_MARGIN_MS = 5_000;
-export const RECONNECT_HOLD_LIMIT_MS = SHARE_PREPARE_LIMIT_MS + SHARE_MESSAGE_LIMIT_MS + SHARE_CLOSE_MARGIN_MS;
+const RECONNECT_HOLD_LIMIT_MS = SHARE_PREPARE_LIMIT_MS + SHARE_MESSAGE_LIMIT_MS + SHARE_CLOSE_MARGIN_MS;
 
-export interface ReconnectHold {
+interface ReconnectHold {
   held(): boolean;
   startWhileInactive(): void;
   end(): void;
