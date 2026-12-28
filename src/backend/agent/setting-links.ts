@@ -75,13 +75,13 @@ const SETTING_LINKS: Record<SettingLinkId, SettingLinkEntry & { steps?: string }
   },
   "appearance.interface-font": {
     title: "Interface font",
-    place: `${APP} > Appearance`,
+    place: `${APP} > Appearance on a computer. It is not on the phone or in a browser.`,
     about: "The font of menus, chats and settings.",
     words: "typeface font family",
   },
   "appearance.code-font": {
     title: "Code font",
-    place: `${APP} > Appearance`,
+    place: `${APP} > Appearance on a computer. It is not on the phone or in a browser.`,
     about: "The font of code, terminals and file paths.",
     words: "monospace typeface terminal",
   },

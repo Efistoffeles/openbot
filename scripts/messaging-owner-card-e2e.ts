@@ -547,6 +547,7 @@ try {
   const phoneDictationQuery = "phone dictation language";
   const spokenLanguageQuery = "live voice wrong language";
   const phoneShortcutsQuery = "iPhone Shortcuts";
+  const phoneFontQuery = "font on phone app";
   await runCauseEffect(
     agents.sendMessage(
       {
@@ -558,6 +559,7 @@ try {
           phoneDictationQuery,
           spokenLanguageQuery,
           phoneShortcutsQuery,
+          phoneFontQuery,
         ]
           .map((setting) => `<<ARGS${JSON.stringify({ __tool: "show_setting", setting })}ARGS>>`)
           .join(" ")}`,
@@ -615,6 +617,17 @@ try {
       shortcutsPlace.includes(`${phoneText("mobile.settings.widgetsShortcuts.title")} > ${shortcutsRow}`) &&
       shortcutsPlace.includes(`${shortcutsRow} is directly in Settings`),
     shortcutsPlace,
+  );
+  const phoneFont: { matches: { id: string; place: string }[] } = JSON.parse(
+    (await logged(phoneFontQuery, placeStart + serverUpdateQueries.length + 5)).text,
+  );
+  const fontPlaces = ["appearance.interface-font", "appearance.code-font"].map(
+    (id) => phoneFont.matches.find((match) => match.id === id)?.place ?? "",
+  );
+  pass(
+    "A question about the font of the phone app says that the font settings are only on a computer",
+    fontPlaces.every((place) => place.includes("on a computer") && place.includes("not on the phone")),
+    fontPlaces.join(" "),
   );
   const updated = await runCauseEffect(agents.readConversationFor(agent.id, PERSON.id));
   const cards = updated.messages.filter((message) => settingLinkEvent(message)?.settingId === "proactivity.enabled");
