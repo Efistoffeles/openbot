@@ -209,6 +209,17 @@ try {
   assert.equal(phoneEnds(savedOnPhone), false, "The phone keeps a Save that has no answer.");
   assert.equal(unsentEditText(phoneEdit, host.agents.listQueue(agent.id)), phoneEdit.text, "Changed text stays.");
   assert.equal(unsentEditText({ ...phoneEdit, text: held.text }, undefined), null, "Unchanged text is not kept.");
+  const changedElsewhere = { ...held, text: "Changed on another device." };
+  assert.equal(
+    unsentEditText({ ...phoneEdit, text: held.text }, { agentId: agent.id, deliveries: [changedElsewhere] }),
+    null,
+    "Unchanged text is not kept when another device changed the message.",
+  );
+  assert.equal(
+    unsentEditText(phoneEdit, { agentId: agent.id, deliveries: [{ ...held, text: phoneEdit.text }] }),
+    null,
+    "Saved text is not kept.",
+  );
   step("time ends the hold", brief());
 
   await send("SLOW-0 turn.");

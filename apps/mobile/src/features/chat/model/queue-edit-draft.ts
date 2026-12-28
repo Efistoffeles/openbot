@@ -120,8 +120,8 @@ export function unsentEditText(
   { delivery, text }: Pick<QueueEditDraft, "delivery" | "text">,
   snapshot: QueueSnapshot | undefined,
 ): string | null {
-  const hostText = snapshot?.deliveries.find((item) => item.id === delivery.id)?.text ?? delivery.text;
-  return text.trim() && text !== hostText ? text : null;
+  const hostText = snapshot?.deliveries.find((item) => item.id === delivery.id)?.text;
+  return text.trim() && text !== delivery.text && text !== hostText ? text : null;
 }
 
 export function queueRowsWithHeldEdit(
