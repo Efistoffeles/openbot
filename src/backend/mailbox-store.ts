@@ -1893,8 +1893,19 @@ export class MailboxStore {
     const messages = this.#messagesById();
     return this.#openDeliveriesOf(agentId).some((delivery) => {
       const message = messages.get(delivery.messageId);
-      return message?.taskId === taskId && message.sender.kind === "agent";
+      return (
+        message?.taskId === taskId && message.sender.kind === "agent" && !isInformationalTaskUpdate(message, delivery)
+      );
     });
+  }
+
+  onlyInformationalUpdatesOpen(agentId: string, taskId: string): boolean {
+    const messages = this.#messagesById();
+    const open = this.#openDeliveriesOf(agentId).filter((delivery) => this.#taskIdOf(delivery, messages) === taskId);
+    return (
+      open.length > 0 &&
+      open.every((delivery) => isInformationalTaskUpdate(this.#requireMessage(delivery.messageId, messages), delivery))
+    );
   }
 
   awaitsTeammate(agentId: string, taskId: string | null, turnIds: ReadonlySet<string> | null): boolean {
@@ -6114,18 +6125,7 @@ export class MailboxStore {
     return {
       delivery: this.#publicDelivery(delivery, positions, message),
       ...(resumeAfterUsageLimit ? { resumeAfterUsageLimit } : {}),
-      ...(message.taskId &&
-      message.sender.kind === "agent" &&
-      message.sender.agentId === delivery.recipientAgentId &&
-      message.expectsReply === false &&
-      !message.replyToMessageId &&
-      !message.senderTaskId &&
-      !message.workflowRunReport &&
-      !channelId &&
-      !delivery.planContinuation &&
-      !resumeAfterUsageLimit
-        ? { informationalTaskUpdate: true as const }
-        : {}),
+      ...(isInformationalTaskUpdate(message, delivery) ? { informationalTaskUpdate: true as const } : {}),
       ...(delivery.planContinuation ? { planContinuation: delivery.planContinuation } : {}),
       ...(channelId ? { channelId } : {}),
       ...(message.senderTaskId ? { senderTaskId: message.senderTaskId } : {}),
@@ -6930,6 +6930,21 @@ function sourceTurnIdOfKey(key: string): string | undefined {
 
 function briefKey(senderAgentId: string, taskId: string): string {
   return `${senderAgentId}:${taskId}`;
+}
+
+function isInformationalTaskUpdate(message: StoredMessage, delivery: StoredDelivery): boolean {
+  return (
+    message.taskId !== undefined &&
+    message.sender.kind === "agent" &&
+    message.sender.agentId === delivery.recipientAgentId &&
+    message.expectsReply === false &&
+    !message.replyToMessageId &&
+    !message.senderTaskId &&
+    !message.workflowRunReport &&
+    !message.channelId &&
+    !delivery.planContinuation &&
+    !delivery.resumeAfterUsageLimit
+  );
 }
 
 function isOwnTaskReport(message: StoredMessage): boolean {

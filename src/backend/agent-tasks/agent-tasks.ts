@@ -1848,7 +1848,7 @@ export class AgentTasks implements TaskLanes {
     for (const [taskId, brief] of this.#briefTurns) {
       if (brief.laneTaskId !== laneTaskId || (turnIds !== null && !turnIds.has(brief.turnId))) continue;
       const task = this.#startedBy(agentId, taskId);
-      if (task && !this.#finished(task)) return true;
+      if (task && !this.#finished(task) && !this.#mailbox.onlyInformationalUpdatesOpen(agentId, taskId)) return true;
     }
     return false;
   }

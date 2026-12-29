@@ -859,7 +859,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: MESSAGE_TASK_TOOL,
     description:
-      "Send a follow-up to a task you started. It runs after its current turn; its answer shows here. Set expectsReply false only for information needing no action or reply. An archived task opens again.",
+      "Follow up on your task after its turn; its answer shows here. expectsReply false: information, no action. Reopens archived.",
     shape: messageTaskToolSchema.shape,
   },
   {
@@ -1126,9 +1126,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
       newThreadTitle: z.string().describe("New work in a new thread of one recipient.").optional(),
       expectsReply: z
         .boolean()
-        .describe(
-          "Default true: OpenBot sends the result back. False for information that needs no answer, such as a status or your result; it ends it.",
-        )
+        .describe("Default true: OpenBot returns the result. False if it needs no answer: a status or your result.")
         .optional(),
     },
   },
