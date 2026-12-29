@@ -560,9 +560,9 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
                         placeCard(marker().section.key);
                       }}
                       onBlur={(event) => {
-                        if (!(event.relatedTarget instanceof Node && nav?.contains(event.relatedTarget))) {
-                          setFocusedKey(undefined);
-                        }
+                        const windowLeft = document.activeElement === event.currentTarget;
+                        const staysInRail = event.relatedTarget instanceof Node && nav?.contains(event.relatedTarget);
+                        if (!windowLeft && !staysInRail) setFocusedKey(undefined);
                         closeCard(marker().section.key);
                       }}
                       onClick={() => {
