@@ -78,7 +78,7 @@ import { showsOnline } from "@/features/workspace/model/server-status";
 import type { AroundLoad } from "@/features/workspace/model/workspace-types";
 import { composerBottomGap, composerKeyboardOffset } from "@/shared/lib/composer-metrics";
 import { haptics } from "@/shared/lib/haptics";
-import { isAndroid, isIOS } from "@/shared/lib/platform";
+import { isIOS } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
 import { END_X, MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import { useAppActive } from "@/shared/lib/use-app-active";
@@ -415,7 +415,6 @@ export function ChatView({
   const [sendRetryVersion, setSendRetryVersion] = useState(0);
   const queryClient = useQueryClient();
   const [skillPickerVersion, setSkillPickerVersion] = useState(0);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const attachments = useChatAttachments(
     [],
     undefined,
@@ -1348,7 +1347,7 @@ export function ChatView({
                 style={{ flex: 1 }}
                 textInputNativeID="chat-composer-input"
                 interpolator="ios"
-                enableSwipeToDismiss={!(isAndroid && suggestionsOpen)}
+                enableSwipeToDismiss
               >
                 <ChatMessageList
                   bubbleSurface={chatBackground}
@@ -1640,7 +1639,6 @@ export function ChatView({
                     mentionSkills={mentionSkills}
                     mentionReferences={mentionReferences}
                     skillPickerVersion={skillPickerVersion}
-                    onSuggestionsVisibleChange={setSuggestionsOpen}
                     key={target.id}
                     action={action}
                     actionForeground={actionForeground}

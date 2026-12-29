@@ -149,7 +149,6 @@ export interface ChatComposerProps {
   mentionSkills?: readonly MentionSkill[];
   mentionReferences?: readonly MentionReference[];
   skillPickerVersion?: number;
-  onSuggestionsVisibleChange?: (visible: boolean) => void;
   bottomInset: number;
   disabled: boolean;
   draft: string;
@@ -247,7 +246,6 @@ export const ChatComposer = memo(function ChatComposer({
   mentionSkills = NO_SKILLS,
   mentionReferences = NO_REFERENCES,
   skillPickerVersion = 0,
-  onSuggestionsVisibleChange,
   bottomInset,
   disabled,
   draft,
@@ -663,9 +661,6 @@ export const ChatComposer = memo(function ChatComposer({
 
   const suggestionCount = addressSuggestionCount + tagSuggestions.length;
   const suggestionsVisible = Boolean((focused || isAndroid) && query && suggestionCount > 0 && !disabled);
-  useEffect(() => {
-    onSuggestionsVisibleChange?.(suggestionsVisible);
-  }, [onSuggestionsVisibleChange, suggestionsVisible]);
   const announcedSuggestions = useRef("");
   useEffect(() => {
     const announcement = suggestionsVisible ? `${suggestionCount}:${query?.query ?? ""}` : "";
