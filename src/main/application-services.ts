@@ -108,6 +108,7 @@ import {
 } from "electron";
 import { toAgentRemovalFailed } from "../backend/agent/agent-removal";
 import { pasteCodeLoginSupported } from "../backend/agent/cli-code-login";
+import { connectionCheck } from "../backend/agent/connection-check";
 import { toHostedSiteOperationFailed } from "../backend/agent/hosted-site-coordinator";
 import { toMcpGatewayFailed } from "../backend/agent/mcp-gateway";
 import { ProviderAccountStore } from "../backend/agent/provider-account-store";
@@ -153,6 +154,7 @@ import { slackDriver } from "../backend/messaging/slack/slack-driver";
 import { telegramDriver } from "../backend/messaging/telegram/telegram-driver";
 import { WhatsAppAgentRuntime, whatsAppAgentDriver } from "../backend/messaging/whatsapp-agent/whatsapp-agent-driver";
 import { microsoftSignIn } from "../backend/microsoft-mcp-sign-in";
+import { systemAddressLookup } from "../backend/network-address";
 import { OpenBotDatabase } from "../backend/openbot-database";
 import { openRouterToolOnlyModels } from "../backend/openrouter-tool-only-models";
 import { OPENBOT_VAULT_LOGIN_PREFIX, PASSWORD_MANAGER_BRANDS } from "../backend/password-vault";
@@ -200,7 +202,12 @@ import {
   safeStorageCipher,
 } from "./account-service-access";
 import { AcpRegistry } from "./acp-registry";
-import { AGENT_ACCESS_FILE, AgentAccessStore, otherMembersAgentIds } from "./agent-access-store";
+import {
+  AGENT_ACCESS_FILE,
+  AgentAccessStore,
+  otherMembersAgentIds,
+  removeDeletedAgentAccess,
+} from "./agent-access-store";
 import { type AgentAdminSettingsService, createAgentAdminSettings } from "./agent-admin-settings";
 import { AgentAvatarPngRenderer } from "./agent-avatar-png";
 import {
@@ -3181,6 +3188,7 @@ export async function createApplicationServices({
     browser,
     usageReportWorkerPath: join(__dirname, "usage-report-worker.js"),
     conversationSearch,
+    connection: connectionCheck(systemAddressLookup, resolveSessionProxy),
     finishCheck: true,
     cacheExpiryCompaction: () => cacheExpiryCompaction.get().enabled,
     backgroundCompaction: () => backgroundCompaction.get().enabled,
@@ -3466,8 +3474,10 @@ export async function createApplicationServices({
     deleteWithRevokedApproval: (agentId, remove) =>
       Effect.suspend(() => {
         const workflowIds = workflowStore.workflowsOfAgent(agentId);
+        const serverId = teamStore.getIdentity()?.serverId;
         return approvalAutomation.deleteAgent(agentId, remove).pipe(
           toAgentRemovalFailed,
+          Effect.tap(() => removeDeletedAgentAccess(agentAccess, mcpAccessStore, serverId, agentId)),
           Effect.tap(() =>
             Effect.sync(() => {
               for (const workflowId of workflowIds) service.notifyWorkflowsChanged(workflowId);
