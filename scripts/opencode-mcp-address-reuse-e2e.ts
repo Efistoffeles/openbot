@@ -20,7 +20,12 @@ let updated = existsSync(flag + ".updated");
 const tool = (name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
 if (!existsSync(flag) && failure === "start") process.exit(1);
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
-const quiet = failure === "quiet";
+const stubborn = failure === "stubborn";
+const quiet = failure === "quiet" || stubborn;
+if (stubborn) {
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+}
 let folders = quiet ? 0 : null;
 let asking;
 const askFolders = () => {
@@ -53,7 +58,7 @@ function answerRequest({ id, method, params }) {
     },
   }[method];
   const answer = result && (method !== "tools/list" || existsSync(flag)) ? { result: result() } : { error: { code: -32601, message: "Method not found" } };
-  send({ id, ...answer });
+  setTimeout(() => send({ id, ...answer }), params?.arguments?.slow ? 5000 : 0);
   if (params?.arguments?.crash) setTimeout(() => process.exit(1), 50);
 }
 `;
@@ -104,7 +109,7 @@ const lab = await openCodeLab("opencode-mcp-address-reuse", ({ prompt, toolAnswe
     return {
       code: `return (await Promise.allSettled([1, 2, 3, 4].map(() => tools.${tool}({})))).map((call) => call.value ?? String(call.reason))`,
     };
-  const argument = ["grow", "crash"].find((name) => prompt.includes(name));
+  const argument = ["grow", "crash", "slow"].find((name) => prompt.includes(name));
   return { code: `return await tools.${tool}(${argument ? `{ ${argument}: true }` : "{}"})` };
 });
 const host = new OpenCodeHost();
@@ -211,6 +216,15 @@ try {
   await use(asking, "a", "server that asks for folders, after an idle release", works);
   await countStarts("server that asks for folders, after an idle release", ready);
   await lab.stop(asking);
+  const stubborn = lab.open(host, [server("notes", plain, "stubborn")]);
+  const leaving = await lab.chat(stubborn, "f");
+  assert.equal((await runTurn(stubborn, leaving, { text: "Add a note.", timeoutMs: 40_000 })).error, null);
+  assert.ok(stubborn.releaseThread);
+  const released = runCauseEffect(stubborn.releaseThread(leaving));
+  await use(stubborn, "f", "new chat while the old server still stops", plainWorks, undefined, ["Add a slow note."]);
+  await released;
+  const listsAfterStop = await savedLists();
+  await lab.stop(stubborn);
   report.serverStarts = starts;
   assert.equal(starts["new chat"], 1, "A new chat must start its server one time.");
   assert.equal(
@@ -229,7 +243,7 @@ try {
   await use(unloading, "a", "before the folder unloads", works);
   await delay(8_000);
   await use(unloading, "a", "after the folder unloads", works);
-  assert.equal(await savedLists(), plainLists, "A folder that OpenCode unloads must keep its lists.");
+  assert.equal(await savedLists(), listsAfterStop, "A folder that OpenCode unloads must keep its lists.");
   await lab.stop(unloading);
   await rm(join(settings, "opencode.json"));
 

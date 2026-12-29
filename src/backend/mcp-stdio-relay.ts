@@ -242,8 +242,9 @@ function stdioMcpRelay(firstLaunch: StdioMcpLaunch, token: string, keepsSessions
   };
 
   const launchServer = (entry: RunningServer, key: string | null) => {
-    entry.output.learner = key === null ? null : learnServer(key);
-    if (keepsSessions) entry.output.keepSession = () => keepEndedSession(entry);
+    const { output } = entry;
+    output.learner = key === null ? null : learnServer(key);
+    if (keepsSessions) output.keepSession = () => entry.output === output && keepEndedSession(entry);
     const server = spawnOrRemove(entry);
     entry.server = server;
     const forget = () => {
@@ -596,8 +597,9 @@ function stdioMcpRelay(firstLaunch: StdioMcpLaunch, token: string, keepsSessions
   const stopServers = async (kept: StreamableHTTPServerTransport | null = null) => {
     for (const entry of running) entry.output.startSettled = true;
     const ended = [...transports].filter((transport) => transport !== kept);
+    const servers = [...children];
     await Promise.all(ended.map((transport) => transport.close().catch(() => undefined)));
-    await Promise.all([...children].map(stopServer));
+    await Promise.all(servers.map(stopServer));
   };
 
   const rest = () => {
