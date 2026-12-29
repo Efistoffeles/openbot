@@ -54,8 +54,10 @@ const SLOW_VIEW_WINDOW_BYTES = 512 * 1024;
 const SLOW_FRAME_ACK_MS = 100;
 const FAST_FRAME_ACK_MS = 50;
 const QUEUED_FRAME_DELAY_RATIO = 1.5;
-const QUEUED_FRAMES_BEFORE_LIMIT = 3;
 const RETRY_FULL_WINDOW_MS = 5_000;
+const QUEUE_RETURN_FRAMES = 15;
+const QUEUE_LASTS_MS = 400;
+const MEASURE_AGAIN_FRAMES = 150;
 const HELD_FRAME_DEADLINE_MS = 1_000;
 const MAX_UNACKNOWLEDGED_FRAMES = 120;
 const MAX_REMEMBERED_FRAMES = 4096;
@@ -192,9 +194,10 @@ interface ManagedViewSession {
   lastFrame: BrowserScreencastFrame | null;
   frameSizes: Map<number, SentFrame>;
   unqueuedAckDelayMs: number;
-  unqueuedAckAt: number;
+  framesSinceAlone: number;
+  framesBeforeQueue: number;
   sendNextFrameAlone: boolean;
-  queuedFramesInRow: number;
+  queuedSince: number | null;
   limitBytesUntil: number;
   rememberFrames: boolean;
   drawnSequence: number;
@@ -245,9 +248,10 @@ export class BrowserViewGateway {
       lastFrame: null,
       frameSizes: new Map(),
       unqueuedAckDelayMs: Number.POSITIVE_INFINITY,
-      unqueuedAckAt: 0,
+      framesSinceAlone: 0,
+      framesBeforeQueue: 0,
       sendNextFrameAlone: false,
-      queuedFramesInRow: 0,
+      queuedSince: null,
       limitBytesUntil: 0,
       rememberFrames: false,
       drawnSequence: 0,
@@ -396,9 +400,9 @@ export class BrowserViewGateway {
     session.lastFrame = null;
     session.frameSizes.clear();
     session.unqueuedAckDelayMs = Number.POSITIVE_INFINITY;
-    session.unqueuedAckAt = 0;
+    session.framesSinceAlone = 0;
     session.sendNextFrameAlone = false;
-    session.queuedFramesInRow = 0;
+    session.queuedSince = null;
     session.limitBytesUntil = 0;
     session.drawnSequence = 0;
     this.#forgetHeldFrame(session);
@@ -638,20 +642,27 @@ export class BrowserViewGateway {
     const delay = now - frame.sentAt;
     if (frame.sentAlone) {
       session.unqueuedAckDelayMs = delay;
-      session.unqueuedAckAt = now;
+      session.framesSinceAlone = 0;
       session.sendNextFrameAlone = false;
     } else {
-      session.unqueuedAckDelayMs = Math.min(session.unqueuedAckDelayMs, delay);
-      session.sendNextFrameAlone ||=
-        delay >= SLOW_FRAME_ACK_MS &&
-        now - session.unqueuedAckAt >= RETRY_FULL_WINDOW_MS &&
-        framesInFlight(session).bytes > SLOW_VIEW_WINDOW_BYTES;
+      session.framesSinceAlone += 1;
     }
-    const queued = delay >= SLOW_FRAME_ACK_MS && delay >= QUEUED_FRAME_DELAY_RATIO * session.unqueuedAckDelayMs;
-    session.queuedFramesInRow = queued ? session.queuedFramesInRow + 1 : 0;
+    const slow = delay >= SLOW_FRAME_ACK_MS;
+    const late = slow && delay >= QUEUED_FRAME_DELAY_RATIO * session.unqueuedAckDelayMs;
+    if (!late) session.queuedSince = null;
+    else if (session.queuedSince === null) {
+      session.queuedSince = now;
+      session.framesBeforeQueue = session.framesSinceAlone;
+    }
+    const queued =
+      session.queuedSince !== null &&
+      frame.sentAt >= session.queuedSince &&
+      now - session.queuedSince >= QUEUE_LASTS_MS;
     if (delay < FAST_FRAME_ACK_MS) session.limitBytesUntil = 0;
-    else if (session.queuedFramesInRow >= QUEUED_FRAMES_BEFORE_LIMIT)
+    else if (queued && session.framesBeforeQueue <= QUEUE_RETURN_FRAMES)
       session.limitBytesUntil = now + RETRY_FULL_WINDOW_MS;
+    else if (queued || (slow && session.framesSinceAlone >= MEASURE_AGAIN_FRAMES))
+      session.sendNextFrameAlone ||= framesInFlight(session).bytes > SLOW_VIEW_WINDOW_BYTES;
     session.drawnSequence = input.sequence;
     this.#releaseHeldFrame(session, client, false);
   }
