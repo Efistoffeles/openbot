@@ -1320,12 +1320,7 @@ export function ChatView({
           onDropFiles={(dropped) => addPastedFiles(attachments, dropped)}
         >
           <View className="flex-1" importantForAccessibility={attachments.menuOpen ? "no-hide-descendants" : "auto"}>
-            <KeyboardGestureArea
-              style={{ flex: 1 }}
-              textInputNativeID="chat-composer-input"
-              interpolator="ios"
-              enableSwipeToDismiss={!(isAndroid && suggestionsOpen)}
-            >
+            <View className="flex-1" collapsable={false}>
               <ChatHeader
                 target={target}
                 needsAction={needsAction && !readOnly}
@@ -1349,99 +1344,106 @@ export function ChatView({
                   foreground={String(foreground)}
                 />
               ) : null}
-              <ChatMessageList
-                bubbleSurface={chatBackground}
-                swipeGesture={target.kind === "agent" ? swipeForwardGesture : undefined}
-                pullGesture={endPull.gesture}
-                pullShift={endPull.shift}
-                setTouchedPress={endPull.setTouchedPress}
-                agents={serverAgents}
-                target={target}
-                motion={motion}
-                sending={Boolean(sendingMessage)}
-                awaitingTurn={awaitingTurn}
-                startingProvider={startingProvider}
-                keyboardOffset={keyboardOffset}
-                canSend={serverOnline && canSend}
-                online={serverOnline}
-                activity={activity}
-                activities={activities}
-                historyState={
-                  ready
-                    ? "ready"
-                    : server?.initialConnectionPending
-                      ? "connecting"
-                      : !serverOnline
-                        ? "waiting"
-                        : historyLoadFailed
-                          ? "error"
-                          : "loading"
-                }
-                catchingUp={catchingUp}
-                appActive={appActive}
-                activeTurnId={activeTurnId}
-                turnSummaries={turnSummaries}
-                onOpenTurn={openTurn}
-                onOpenNextTurn={openNextTurn}
-                onOpenSubagents={thinkingAgentId ? openSubagents : undefined}
-                onOpenMemoryChanges={thinkingAgentId ? openMemoryChanges : undefined}
-                onKeepWorking={target.kind === "agent" && writable ? keepWorking : undefined}
-                onSendCardReply={target.kind === "agent" && writable ? sendCardReply : undefined}
-                questionForm={questionForm?.messageId ? questionForm : undefined}
-                onSelectQuestion={readOnly ? undefined : onSelectQuestion}
-                selectableQuestionIds={selectableQuestionIds}
-                activityAccessory={activityAccessory}
-                approvals={readOnly ? undefined : approvals}
-                browserRequests={chatBrowserRequests}
-                serverName={server?.name ?? ""}
-                onRespondApproval={respondToApproval}
-                readsWholeApprovals={workspace().readsWholeApprovals(target.serverId)}
-                allowsApprovalForRequest={workspace().allowsApprovalForRequest(target.serverId)}
-                onLoadWholeApproval={loadWholeApproval}
-                foreground={foreground}
-                messages={messages}
-                messageAliases={messageAliases}
-                referenceMessages={referenceMessages}
-                hasOlder={hasOlder}
-                olderCursor={olderCursor}
-                olderLoading={olderLoading}
-                olderError={olderError}
-                onLoadOlder={loadOlder}
-                onReply={readOnly ? undefined : replyToMessage}
-                onBranch={onBranch && !readOnly ? branchMessage : undefined}
-                branchPoints={branchPoints}
-                onReact={canReact && !readOnly ? react : undefined}
-                onDeleteMessage={deleteMessage && !readOnly ? deleteListMessage : undefined}
-                deletesAnyMessage={deletesAnyMessage}
-                onMarkUnread={markUnread ? markListMessageUnread : undefined}
-                markUnreadMessageIds={markUnreadMessageIds}
-                onTogglePin={togglePin ? togglePinListMessage : undefined}
-                pinnedMessageIds={pinnedRowIds}
-                stillWorkingMessageIds={stillWorkingRowIds}
-                unreadLineMessageIds={unreadLineMessageIds}
-                sendChannels={sendToChannel?.channels}
-                onSendToChannel={sendToChannel && !readOnly ? sendMessageToChannel : undefined}
-                selectingMessageId={selection?.message.id ?? null}
-                onSelectText={selectText}
-                onSelectionChange={changeSelection}
-                onDismissSelection={dismissSelection}
-                muted={muted}
-                showStarter={
-                  showStarter && serverOnline && canSend && ready && !activity && projectedMessages.length === 0
-                }
-                topInset={insets.top}
-                onRetryHistory={fetchHistory}
-                onLoadPrompt={loadPrompt}
-                onLoadMessage={loadMessage}
-                onLoadedMessageHidden={leaveHiddenMessage}
-                focusMessageId={focusMessageId}
-                focusUnread={focusUnread}
-                focusPending={focusPending}
-                detached={detached}
-                onFocusPlaced={onFocusPlaced}
-                upload={listUpload}
-                outboxStatuses={outboxStatuses}
-              />
+              <KeyboardGestureArea
+                style={{ flex: 1 }}
+                textInputNativeID="chat-composer-input"
+                interpolator="ios"
+                enableSwipeToDismiss={!(isAndroid && suggestionsOpen)}
+              >
+                <ChatMessageList
+                  bubbleSurface={chatBackground}
+                  swipeGesture={target.kind === "agent" ? swipeForwardGesture : undefined}
+                  pullGesture={endPull.gesture}
+                  pullShift={endPull.shift}
+                  setTouchedPress={endPull.setTouchedPress}
+                  agents={serverAgents}
+                  target={target}
+                  motion={motion}
+                  sending={Boolean(sendingMessage)}
+                  awaitingTurn={awaitingTurn}
+                  startingProvider={startingProvider}
+                  keyboardOffset={keyboardOffset}
+                  canSend={serverOnline && canSend}
+                  online={serverOnline}
+                  activity={activity}
+                  activities={activities}
+                  historyState={
+                    ready
+                      ? "ready"
+                      : server?.initialConnectionPending
+                        ? "connecting"
+                        : !serverOnline
+                          ? "waiting"
+                          : historyLoadFailed
+                            ? "error"
+                            : "loading"
+                  }
+                  catchingUp={catchingUp}
+                  appActive={appActive}
+                  activeTurnId={activeTurnId}
+                  turnSummaries={turnSummaries}
+                  onOpenTurn={openTurn}
+                  onOpenNextTurn={openNextTurn}
+                  onOpenSubagents={thinkingAgentId ? openSubagents : undefined}
+                  onOpenMemoryChanges={thinkingAgentId ? openMemoryChanges : undefined}
+                  onKeepWorking={target.kind === "agent" && writable ? keepWorking : undefined}
+                  onSendCardReply={target.kind === "agent" && writable ? sendCardReply : undefined}
+                  questionForm={questionForm?.messageId ? questionForm : undefined}
+                  onSelectQuestion={readOnly ? undefined : onSelectQuestion}
+                  selectableQuestionIds={selectableQuestionIds}
+                  activityAccessory={activityAccessory}
+                  approvals={readOnly ? undefined : approvals}
+                  browserRequests={chatBrowserRequests}
+                  serverName={server?.name ?? ""}
+                  onRespondApproval={respondToApproval}
+                  readsWholeApprovals={workspace().readsWholeApprovals(target.serverId)}
+                  allowsApprovalForRequest={workspace().allowsApprovalForRequest(target.serverId)}
+                  onLoadWholeApproval={loadWholeApproval}
+                  foreground={foreground}
+                  messages={messages}
+                  messageAliases={messageAliases}
+                  referenceMessages={referenceMessages}
+                  hasOlder={hasOlder}
+                  olderCursor={olderCursor}
+                  olderLoading={olderLoading}
+                  olderError={olderError}
+                  onLoadOlder={loadOlder}
+                  onReply={readOnly ? undefined : replyToMessage}
+                  onBranch={onBranch && !readOnly ? branchMessage : undefined}
+                  branchPoints={branchPoints}
+                  onReact={canReact && !readOnly ? react : undefined}
+                  onDeleteMessage={deleteMessage && !readOnly ? deleteListMessage : undefined}
+                  deletesAnyMessage={deletesAnyMessage}
+                  onMarkUnread={markUnread ? markListMessageUnread : undefined}
+                  markUnreadMessageIds={markUnreadMessageIds}
+                  onTogglePin={togglePin ? togglePinListMessage : undefined}
+                  pinnedMessageIds={pinnedRowIds}
+                  stillWorkingMessageIds={stillWorkingRowIds}
+                  unreadLineMessageIds={unreadLineMessageIds}
+                  sendChannels={sendToChannel?.channels}
+                  onSendToChannel={sendToChannel && !readOnly ? sendMessageToChannel : undefined}
+                  selectingMessageId={selection?.message.id ?? null}
+                  onSelectText={selectText}
+                  onSelectionChange={changeSelection}
+                  onDismissSelection={dismissSelection}
+                  muted={muted}
+                  showStarter={
+                    showStarter && serverOnline && canSend && ready && !activity && projectedMessages.length === 0
+                  }
+                  topInset={insets.top}
+                  onRetryHistory={fetchHistory}
+                  onLoadPrompt={loadPrompt}
+                  onLoadMessage={loadMessage}
+                  onLoadedMessageHidden={leaveHiddenMessage}
+                  focusMessageId={focusMessageId}
+                  focusUnread={focusUnread}
+                  focusPending={focusPending}
+                  detached={detached}
+                  onFocusPlaced={onFocusPlaced}
+                  upload={listUpload}
+                  outboxStatuses={outboxStatuses}
+                />
+              </KeyboardGestureArea>
               <Animated.View
                 ref={motion.composerRef}
                 style={[{ position: "absolute", left: 0, right: 0, bottom: 0 }, motion.composerStyle]}
@@ -1676,7 +1678,7 @@ export function ChatView({
                   />
                 )}
               </Animated.View>
-            </KeyboardGestureArea>
+            </View>
           </View>
         </ChatDropTarget>
         {attachments.menuAnchor && isFocused ? (

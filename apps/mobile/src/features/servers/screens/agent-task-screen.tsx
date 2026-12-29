@@ -931,12 +931,7 @@ function AgentTaskChat({
         ) : null
       }
     >
-      <KeyboardGestureArea
-        style={{ flex: 1 }}
-        textInputNativeID="chat-composer-input"
-        interpolator="ios"
-        enableSwipeToDismiss
-      >
+      <View className="flex-1" collapsable={false}>
         <ChatHeader
           target={target}
           kicker={target.name}
@@ -950,78 +945,85 @@ function AgentTaskChat({
           chatBackground={chatBackground}
           onBack={leaveTask}
         />
-        <ChatMessageList
-          bubbleSurface={chatBackground}
-          pullGesture={endPull.gesture}
-          pullShift={endPull.shift}
-          setTouchedPress={endPull.setTouchedPress}
-          agents={serverAgents}
-          target={target}
-          motion={motion}
-          sending={sending}
-          awaitingTurn={awaitingTurn}
-          keyboardOffset={keyboardOffset}
-          canSend={canSend && !closed}
-          online={online}
-          activity={activity}
-          historyState={
-            ready
-              ? "ready"
-              : server?.initialConnectionPending
-                ? "connecting"
-                : !enabled
-                  ? "waiting"
-                  : conversation.isError
-                    ? "error"
-                    : "loading"
-          }
-          catchingUp={catchingUp}
-          appActive={appActive}
-          activeTurnId={activeTurnId}
-          outsideMainChat
-          questionForm={questionForm.messageId ? questionForm : undefined}
-          activityAccessory={taskNotes}
-          approvals={approvals}
-          browserRequests={taskBrowserRequests}
-          serverName={server?.name ?? ""}
-          onRespondApproval={respondToListApproval}
-          readsWholeApprovals={wholeApprovals}
-          allowsApprovalForRequest={approvalsForRequest}
-          onLoadWholeApproval={loadWholeListApproval}
-          foreground={foreground}
-          messages={listMessages}
-          turnSummaries={turnSummaries}
-          onOpenTurn={isDraft ? undefined : openTurn}
-          onOpenNextTurn={isDraft ? undefined : openNextTurn}
-          messageAliases={NO_ALIASES}
-          referenceMessages={NO_MESSAGES}
-          hasOlder={older.hasOlder}
-          expectsOlder={older.expectsOlder}
-          olderCursor={older.olderCursor}
-          olderLoading={older.olderLoading}
-          olderError={older.olderError}
-          onLoadOlder={older.loadOlder}
-          onReply={replyMessage}
-          onBranch={branchMessage}
-          onDeleteMessage={deleteMessage}
-          deletesAnyMessage={messageDelete.deletesAny}
-          onTogglePin={togglePinMessage}
-          pinnedMessageIds={pinnedMessageIds}
-          branchPoints={branching.branchPoints}
-          branchDivider={branchDivider}
-          onOpenBranchSource={openBranchSource}
-          unreadLineMessageIds={unreadLineMessageIds}
-          focusMessageId={focus ?? (opensAtUnread && unreadLineMessageIds ? unreadLineMessageId : null)}
-          focusUnread={focus === null && opensAtUnread}
-          onFocusPlaced={clearFocus}
-          selectingMessageId={selectingMessageId}
-          onSelectText={selectText}
-          onDismissSelection={dismissSelection}
-          muted={muted}
-          showStarter={false}
-          topInset={insets.top}
-          onRetryHistory={retryHistory}
-        />
+        <KeyboardGestureArea
+          style={{ flex: 1 }}
+          textInputNativeID="chat-composer-input"
+          interpolator="ios"
+          enableSwipeToDismiss
+        >
+          <ChatMessageList
+            bubbleSurface={chatBackground}
+            pullGesture={endPull.gesture}
+            pullShift={endPull.shift}
+            setTouchedPress={endPull.setTouchedPress}
+            agents={serverAgents}
+            target={target}
+            motion={motion}
+            sending={sending}
+            awaitingTurn={awaitingTurn}
+            keyboardOffset={keyboardOffset}
+            canSend={canSend && !closed}
+            online={online}
+            activity={activity}
+            historyState={
+              ready
+                ? "ready"
+                : server?.initialConnectionPending
+                  ? "connecting"
+                  : !enabled
+                    ? "waiting"
+                    : conversation.isError
+                      ? "error"
+                      : "loading"
+            }
+            catchingUp={catchingUp}
+            appActive={appActive}
+            activeTurnId={activeTurnId}
+            outsideMainChat
+            questionForm={questionForm.messageId ? questionForm : undefined}
+            activityAccessory={taskNotes}
+            approvals={approvals}
+            browserRequests={taskBrowserRequests}
+            serverName={server?.name ?? ""}
+            onRespondApproval={respondToListApproval}
+            readsWholeApprovals={wholeApprovals}
+            allowsApprovalForRequest={approvalsForRequest}
+            onLoadWholeApproval={loadWholeListApproval}
+            foreground={foreground}
+            messages={listMessages}
+            turnSummaries={turnSummaries}
+            onOpenTurn={isDraft ? undefined : openTurn}
+            onOpenNextTurn={isDraft ? undefined : openNextTurn}
+            messageAliases={NO_ALIASES}
+            referenceMessages={NO_MESSAGES}
+            hasOlder={older.hasOlder}
+            expectsOlder={older.expectsOlder}
+            olderCursor={older.olderCursor}
+            olderLoading={older.olderLoading}
+            olderError={older.olderError}
+            onLoadOlder={older.loadOlder}
+            onReply={replyMessage}
+            onBranch={branchMessage}
+            onDeleteMessage={deleteMessage}
+            deletesAnyMessage={messageDelete.deletesAny}
+            onTogglePin={togglePinMessage}
+            pinnedMessageIds={pinnedMessageIds}
+            branchPoints={branching.branchPoints}
+            branchDivider={branchDivider}
+            onOpenBranchSource={openBranchSource}
+            unreadLineMessageIds={unreadLineMessageIds}
+            focusMessageId={focus ?? (opensAtUnread && unreadLineMessageIds ? unreadLineMessageId : null)}
+            focusUnread={focus === null && opensAtUnread}
+            onFocusPlaced={clearFocus}
+            selectingMessageId={selectingMessageId}
+            onSelectText={selectText}
+            onDismissSelection={dismissSelection}
+            muted={muted}
+            showStarter={false}
+            topInset={insets.top}
+            onRetryHistory={retryHistory}
+          />
+        </KeyboardGestureArea>
         <Animated.View
           ref={motion.composerRef}
           style={[{ position: "absolute", left: 0, right: 0, bottom: 0 }, motion.composerStyle]}
@@ -1153,7 +1155,7 @@ function AgentTaskChat({
             />
           )}
         </Animated.View>
-      </KeyboardGestureArea>
+      </View>
     </ThreadDropFrame>
   );
 }
