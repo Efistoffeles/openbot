@@ -34,6 +34,13 @@ prebuilt AAR of an Expo module and ignores a patch to its Kotlin source, so
 A patch to the native code of another Expo module needs the same entry. iOS also links precompiled
 Expo modules by default, so a patch to Expo Swift code needs `expo.autolinking.ios.buildFromSource`.
 
+expo-sharing 58.0.24 is patched in `patches/expo-sharing@58.0.24.patch` so Android keeps a share that
+starts the app again. When Android stopped the process but the app is still in Recents, the share comes
+through `onNewIntent` while `expo-updates` holds the app load, and `ReactActivityDelegateWrapper` of
+`expo` drops it. The patch also saves the share from the AndroidX new intent listener, which still gets
+it. Remove this part when an Expo release has [#51192](https://github.com/expo/expo/pull/51192). The same
+patch ends a share that stays open and removes OpenBot from its own share sheet.
+
 React Native 0.88.2 is patched in `patches/react-native@0.88.2.patch` so
 `ReactCommon/react/utils/SimpleThreadSafeCache.h` measures text without its lock. On iOS 27 a removed
 search field leaves an observer that makes a text measurement on the JavaScript thread wait for the
