@@ -860,7 +860,7 @@ export function developerInstructionParts(
       agentContextInTurns ? undefined : agent.name,
       agentContextInTurns ? undefined : agent.title,
     ),
-    `${toolDispatchInstruction(agent, options, platform)} Check versioned APIs against local docs/types; respect offline requests. Help: openbot.show_setting; OpenBot bugs: openbot.send_feedback (found_by=agent). Check openbot.history_search/history_read before memory search.`,
+    `${toolDispatchInstruction(agent, options, platform)} Check versioned APIs against local docs/types; respect offline requests. If asked, change your model with openbot.update_profile. Help: openbot.show_setting; OpenBot bugs: openbot.send_feedback (found_by=agent). Check openbot.history_search/history_read before memory search.`,
     OPENBOT_REMIT_RULE,
     openBotInstructionPrecedenceRule(staticInstructionsFileName),
     openBotInitiativeRule(agent.provider === "claude" ? "AskUserQuestion" : "openbot.ask_user"),

@@ -574,7 +574,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: "list_models",
     description:
-      "List provider models (id, name, efforts, defaults) and provider accounts (default first). Pass query to search all models. Read-only.",
+      "List provider models (id, name, efforts, defaults) and accounts (default first); to change or switch an agent's or your own model/provider, call update_profile next. Pass query to search all models. Read-only.",
     shape: listModelsToolSchema.shape,
   },
   {
@@ -608,7 +608,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: "update_profile",
     description:
-      "Update an agent's profile, avatar (avatarHue or avatarPath <=512KB), provider/model/effort/account, backupModels (replaces list), access (workspace only), computerUse (false only), or notifications. Call list_models before model/account/backup changes; runtime changes apply next turn. Batch: update_agents.",
+      "Update a local agent's or your own profile, avatar (avatarHue/avatarPath), provider/model/effort/account, backupModels (replaces list), access (workspace only), computerUse (false only), or notifications. Call list_models before model/account/backup changes; runtime changes apply next turn. Batch: update_agents.",
     shape: updateProfileToolSchema.shape,
   },
   {
@@ -896,13 +896,13 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   },
   {
     name: "read_health",
-    description: `Read iPhone Apple Health data (user approves; not channels/external chats; <=${HEALTH_LIMITS.values} values, ${HEALTH_LIMITS.rangeDays}d, ${HEALTH_LIMITS.workouts} workouts). Units: steps count; distance m; activeEnergy/dietaryEnergy kcal; heartRate/restingHeartRate bpm; heartRateVariability ms; sleep/mindfulMinutes min; weight kg; bodyFat %; water mL; caffeine mg; protein/carbohydrates/fat g.`,
+    description: `Read iPhone Apple Health data (user approves; not channels/external chats; <=${HEALTH_LIMITS.values} values, ${HEALTH_LIMITS.rangeDays}d, ${HEALTH_LIMITS.workouts} workouts). Units: steps count; distance m; activeEnergy/dietaryEnergy kcal; heartRate/restingHeartRate bpm; heartRateVariability ms; sleep/mindfulMinutes min; weight kg; bodyFat %; water mL; caffeine mg; protein/carbohydrates/fat g. Result: "shared"|"declined"|"expired"|"waiting" (repeat call when later message says shared).`,
     shape: readHealthToolSchema.shape,
   },
   {
     name: "write_health",
     description:
-      "Log entries to iPhone Apple Health on request (user approves; not channels/external chats). Units match read_health; start defaults to now; sleep/mindfulMinutes/workouts need start+end <=24h (workouts need activity); no future times.",
+      'Log entries to iPhone Apple Health on request (user approves; not channels/external chats). Units match read_health; start defaults to now; sleep/mindfulMinutes/workouts need start+end <=24h (workouts need activity); no future times. Result: "saved"|"declined"|"expired"|"waiting" (later message says what was saved; do not repeat).',
     shape: writeHealthToolSchema.shape,
   },
   {
