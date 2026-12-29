@@ -285,14 +285,13 @@ export function deliverSnapshot(
   const added: string[] = [];
   const changed: string[] = [];
   const knownRefs = new Map<string, string>();
-  const present = new Set<string>();
+  const present = new Set(snapshot.elements.map((element) => elementKey(element.ref)));
   const count = Math.min(snapshot.elements.length, full.elements.length);
   for (let index = 0; index < count; index++) {
     const element = snapshot.elements[index];
     const line = full.elements[index];
     if (!element || line === undefined) continue;
     const key = elementKey(element.ref);
-    present.add(key);
     const known = base.elements.get(key);
     if (!known) added.push(line);
     else if (known.body !== lineBody(line, element.ref) || !isCurrentReference(known.ref)) changed.push(line);

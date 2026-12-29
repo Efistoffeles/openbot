@@ -9,6 +9,7 @@ import {
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { z } from "zod";
 import { advertisedJsonSchema } from "../src/backend/agent/advertised-json-schema";
+import { SHARED_COMPUTERS_CLEARED_NOTE } from "../src/backend/agent/client-computer-tools";
 import {
   agentContextUpdate,
   developerInstructionParts,
@@ -368,6 +369,7 @@ const CASES: readonly CheckCase[] = [
       assert.deepEqual(context.take(threadId, { openBotSharedComputers: computerA }), []);
       assert.deepEqual(context.take(threadId, { openBotSharedComputers: computerB }), [computerB]);
 
+      assert.deepEqual(context.take(threadId, { openBotSharedComputers: "" }), [SHARED_COMPUTERS_CLEARED_NOTE]);
       assert.deepEqual(context.take(threadId, { openBotSharedComputers: "" }), []);
       assert.deepEqual(context.take(threadId, { openBotSharedComputers: computerB }), [computerB]);
 
@@ -555,7 +557,10 @@ const CASES: readonly CheckCase[] = [
       for (const name of ["fill_card", "submit_secret", "drag"]) {
         const tool = browserTools.find((entry) => entry.name === name);
         assert.notEqual(tool, undefined);
-        assert.equal(JSON.stringify(tool?.inputSchema).includes('"selector"'), false);
+        const serialized = JSON.stringify(tool?.inputSchema);
+        assert.equal(serialized.includes('"anyOf"'), false);
+        assert.equal(serialized.includes('"selector"'), true);
+        assert.equal(serialized.includes('"nth"'), true);
       }
 
       const fillCardRef = parseBrowserToolCall("fill_card", {

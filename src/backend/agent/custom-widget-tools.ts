@@ -64,7 +64,7 @@ export const CUSTOM_WIDGET_TOOL_DESCRIPTION =
   'Create/update phone Home Screen widgets (iOS/Android; never build a page/file). Custom: design={background, families:{small,medium,large,extraLarge}, values} + pictures={key:path<=1MB}; preview first. values updates design data; refresh runs updates. Simple layouts: number, progress, list, text. create: own chat only. After create, tell the user to add OpenBot "Custom widget" from the widget gallery and pick it (or Settings > Widgets).';
 
 const WIDGET_EXAMPLE =
-  'design={"background":{"picture":"sky","tone":"dark","dim":0.25},"families":{"small":{"type":"vstack","children":[{"type":"icon","name":{"value":"icon"},"size":20,"color":"#FFF"},{"type":"spacer"},{"type":"text","text":"{temp}","style":"largeTitle","color":"#FFF"}]},"medium":{},"large":{},"extraLarge":{}},"values":{"icon":"cloud-sun","temp":"21°"}}, pictures={"sky":"<path>"}';
+  'design={"background":{"picture":"sky","tone":"dark","dim":0.25},"families":{"small":{"type":"vstack","children":[{"type":"icon","name":{"value":"icon"},"size":20,"color":"#FFFFFF"},{"type":"spacer"},{"type":"text","text":"{temp}","style":"largeTitle","color":"#FFFFFF"}]},"medium":{"type":"text","text":"{temp}","style":"largeTitle","color":"#FFFFFF"},"large":{"type":"text","text":"{temp}","style":"largeTitle","color":"#FFFFFF"},"extraLarge":{"type":"text","text":"{temp}","style":"largeTitle","color":"#FFFFFF"}},"values":{"icon":"cloud-sun","temp":"21°"}}, pictures={"sky":"<path>"} (expand medium/large/extraLarge with richer part trees)';
 
 const inside = (family: WidgetDesignFamily) =>
   `${family} ${WIDGET_FAMILY_SIZES[family].width - 2 * WIDGET_CONTENT_MARGIN}x${WIDGET_FAMILY_SIZES[family].height - 2 * WIDGET_CONTENT_MARGIN}`;

@@ -27,7 +27,9 @@ const DIRECT_NAMES = new Set([
   "start_task",
   "message_task",
   "search_memories",
+  "routine_no_update",
   "remember",
+  "react_to_user_message",
 ]);
 
 const BROWSER_SCRIPT_TOOL = requireTool(`${OPENBOT_BROWSER_NAMESPACE}.run_script`);

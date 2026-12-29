@@ -86,12 +86,19 @@ const browserTargetSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-const compactBrowserTargetSchema = z.looseObject({
+const compactBrowserTargetSchema = z.object({
   kind: z.enum(["ref", "role", "text", "css", "point"]),
   ref: z.string().optional(),
   revision: revision.optional(),
+  role: z.string().optional(),
+  name: z.string().optional(),
+  exact: z.boolean().optional(),
+  text: z.string().optional(),
+  selector: z.string().optional(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  nth: z.number().int().optional(),
 });
-const sameBrowserTargetSchema = z.looseObject({ revision: revision.optional() });
 
 const vaultText = z.string().max(VAULT_TEXT_LIMIT).optional();
 
@@ -320,7 +327,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
       submission: z
         .enum(["click", "enter", "on_input"])
         .describe("click+submitTarget if any submit button exists; on_input only if auto-submits."),
-      submitTarget: sameBrowserTargetSchema.optional().describe("Submit button target for click."),
+      submitTarget: compactBrowserTargetSchema.optional().describe("Submit button target for click."),
       loginId: z.string().optional().describe("Saved login id from list_logins."),
       username: z.string().optional().describe("Typed username/email for password without loginId."),
     }),
@@ -417,11 +424,11 @@ export const BROWSER_TOOL_DEFINITIONS = [
       targets: z
         .strictObject({
           number: compactBrowserTargetSchema,
-          securityCode: sameBrowserTargetSchema.optional(),
-          expiry: sameBrowserTargetSchema.optional(),
-          expMonth: sameBrowserTargetSchema.optional(),
-          expYear: sameBrowserTargetSchema.optional(),
-          nameOnCard: sameBrowserTargetSchema.optional(),
+          securityCode: compactBrowserTargetSchema.optional(),
+          expiry: compactBrowserTargetSchema.optional(),
+          expMonth: compactBrowserTargetSchema.optional(),
+          expYear: compactBrowserTargetSchema.optional(),
+          nameOnCard: compactBrowserTargetSchema.optional(),
         })
         .describe("Card targets (same shape as number; use expiry or expMonth+expYear)."),
       payment: z
@@ -539,7 +546,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
     advertisedSchema: z.strictObject({
       tabId,
       source: compactBrowserTargetSchema,
-      target: sameBrowserTargetSchema.describe("Same target shape as source."),
+      target: compactBrowserTargetSchema.describe("Same target shape as source."),
       timeoutMs: timeout,
       snapshot: actionSnapshot,
     }),

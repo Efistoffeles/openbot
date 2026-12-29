@@ -281,12 +281,20 @@ function compactComputerSummary(computer: ClientComputerInfo): string {
   return `"${computer.name}" (${PLATFORM_NAMES[computer.platform]}, id ${computer.id}, home ${computer.home}, ${computer.shell}, ${access}${computerUse})`;
 }
 
-export function userComputerTurnNote(computers: readonly ClientComputerInfo[]): string {
+export const SHARED_COMPUTERS_CLEARED_NOTE =
+  "<openbot_shared_computers>\nThe current sender shares no computer with this server. Earlier shared-computer notes no longer apply.\n</openbot_shared_computers>";
+
+export function userComputerTurnNote(computers: readonly ClientComputerInfo[], senderName?: string): string {
   const list = computers.map(compactComputerSummary).join("; ");
+  const owner = senderName?.trim();
   const shared =
     computers.length === 1
-      ? `Shared computer: ${list}.`
-      : `User shares ${computers.length} of their own computers: ${list}. Pass machine name.`;
+      ? owner
+        ? `Shared computer (${owner}): ${list}.`
+        : `Shared computer: ${list}.`
+      : owner
+        ? `Shared computers (${owner}, ${computers.length}): ${list}. Pass machine name.`
+        : `User shares ${computers.length} of their own computers: ${list}. Pass machine name.`;
   const body = [
     shared,
     `Call openbot.tool_call "openbot.${USER_COMPUTER_TOOL}" (run, read_file, write_file, list_directory, open, screenshot, list_machines, rename_machine) for their machine; your shell/files/browser are on the server. Denied is final.`,

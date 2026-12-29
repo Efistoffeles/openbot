@@ -1,5 +1,6 @@
 import { AGENT_INSTRUCTION_FILE_NAMES, isAgentMemoryApp } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isNumber, isOneOf, isString } from "@openbot/contracts/runtime-values";
+import { SHARED_COMPUTERS_CLEARED_NOTE } from "./client-computer-tools";
 import {
   agentContextUpdate,
   externalMemoryUpdate,
@@ -94,13 +95,16 @@ export class TurnContext {
       !command && isDynamicRecord(params) && isString(params.openBotSharedComputers)
         ? params.openBotSharedComputers
         : undefined;
+    const previousSharedComputers = this.#sharedComputers.get(threadId);
     const sharedComputersBlock =
-      sharedComputers !== undefined && sharedComputers !== this.#sharedComputers.get(threadId)
-        ? sharedComputers.length > 0
+      sharedComputers === undefined || sharedComputers === previousSharedComputers
+        ? null
+        : sharedComputers.length > 0
           ? sharedComputers
-          : null
-        : null;
-    if (command) this.#sharedComputers.delete(threadId);
+          : previousSharedComputers !== undefined
+            ? SHARED_COMPUTERS_CLEARED_NOTE
+            : null;
+    if (command || sharedComputers === "") this.#sharedComputers.delete(threadId);
     else if (sharedComputers !== undefined) this.#sharedComputers.set(threadId, sharedComputers);
     const blocks = command
       ? []

@@ -699,13 +699,19 @@ export class AgentEmailTools {
       const threads = new Map<string, { accountId: string; messages: readonly EmailMessage[] }>();
       const read = yield* Effect.forEach(
         input.ids,
-        (id) =>
+        (id, index) =>
           Effect.gen(function* () {
             const handle = handles.get(id);
             if (!handle) return { id, error: UNKNOWN_ID };
             const thread = yield* email.thread({ accountId: handle.accountId, refs: handle.refs, drafts: true });
             const account = overview.accounts.find((entry) => entry.id === handle.accountId);
-            const view = conversationView(thread.messages, input.full === true, budget);
+            const remaining = input.ids.length - index;
+            const shareLeft = Math.floor(budget.left / remaining);
+            const shareHtmlLeft = Math.floor(budget.htmlLeft / remaining);
+            const share = { left: shareLeft, htmlLeft: shareHtmlLeft };
+            const view = conversationView(thread.messages, input.full === true, share);
+            budget.left = Math.max(0, budget.left - (shareLeft - share.left));
+            budget.htmlLeft = Math.max(0, budget.htmlLeft - (shareHtmlLeft - share.htmlLeft));
             threads.set(id, { accountId: handle.accountId, messages: thread.messages });
             const saved = input.saveFiles
               ? yield* saveFiles(email, handle.accountId, thread.messages, context.workspacePath, budget)
@@ -1245,31 +1251,34 @@ function conversationView(
   const limit = full ? FULL_MESSAGE_CHARS : MESSAGE_CHARS;
   const older = messages.slice(0, Math.max(0, messages.length - shownCount));
   const recent = messages.slice(older.length);
-  const shown = recent.map((message) => {
-    const plain = plainText(message);
-    const body = readable(plain);
-    const clipped = clip(body, Math.max(0, Math.min(limit, budget.left)));
-    budget.left = Math.max(0, budget.left - clipped.text.length);
-    const richer = message.outgoing || !message.html ? null : richerHtmlText(plain, message.html, readable);
-    const html = richer === null ? null : clip(richer, Math.min(limit, budget.htmlLeft));
-    if (html) budget.htmlLeft = Math.max(0, budget.htmlLeft - html.text.length);
-    const files = message.attachments.map((file) => ({ name: file.name, size: file.size }));
-    const pictures = inlinePictures(message).length;
-    return {
-      from: personText(message.from),
-      to: message.to.map(personText).join(", "),
-      ...(message.cc.length > 0 ? { cc: message.cc.map(personText).join(", ") } : {}),
-      at: shortTime(message.at),
-      ...(message.outgoing ? { sentByMailbox: true } : {}),
-      ...(message.draft ? { draft: true } : {}),
-      ...(message.unread ? { unread: true } : {}),
-      text: clipped.text,
-      ...(html ? { htmlText: html.text } : {}),
-      ...(clipped.cut || html?.cut || message.truncated ? { cut: true } : {}),
-      ...(files.length > 0 ? { files } : {}),
-      ...(pictures > 0 ? { pictures } : {}),
-    };
-  });
+  const shown = [...recent]
+    .reverse()
+    .map((message) => {
+      const plain = plainText(message);
+      const body = readable(plain);
+      const clipped = clip(body, Math.max(0, Math.min(limit, budget.left)));
+      budget.left = Math.max(0, budget.left - clipped.text.length);
+      const richer = message.outgoing || !message.html ? null : richerHtmlText(plain, message.html, readable);
+      const html = richer === null ? null : clip(richer, Math.max(0, Math.min(limit, budget.htmlLeft)));
+      if (html) budget.htmlLeft = Math.max(0, budget.htmlLeft - html.text.length);
+      const files = message.attachments.map((file) => ({ name: file.name, size: file.size }));
+      const pictures = inlinePictures(message).length;
+      return {
+        from: personText(message.from),
+        to: message.to.map(personText).join(", "),
+        ...(message.cc.length > 0 ? { cc: message.cc.map(personText).join(", ") } : {}),
+        at: shortTime(message.at),
+        ...(message.outgoing ? { sentByMailbox: true } : {}),
+        ...(message.draft ? { draft: true } : {}),
+        ...(message.unread ? { unread: true } : {}),
+        text: clipped.text,
+        ...(html ? { htmlText: html.text } : {}),
+        ...(clipped.cut || html?.cut || message.truncated ? { cut: true } : {}),
+        ...(files.length > 0 ? { files } : {}),
+        ...(pictures > 0 ? { pictures } : {}),
+      };
+    })
+    .reverse();
   const shownOlder = older.length > OLDER_SUMMARIES_MAX ? older.slice(-OLDER_SUMMARIES_MAX) : older;
   return {
     ...(shownOlder.length > 0

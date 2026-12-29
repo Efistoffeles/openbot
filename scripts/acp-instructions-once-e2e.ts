@@ -160,7 +160,7 @@ try {
     for (let index = 1; index <= 12; index += 1) {
       const text = `prompt ${index}`;
       const result = await runTurn(client, thread, { model, text });
-      steps.push({ text, instructions: index === 1, status: result.status });
+      steps.push({ text, instructions: index === 1 || index === 11, status: result.status });
     }
     await runCauseEffect(client.stop());
     const prompts = await readJsonl<Prompt>(join(root, "silent.jsonl"));

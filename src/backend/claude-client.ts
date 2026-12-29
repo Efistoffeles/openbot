@@ -3057,11 +3057,9 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
           config.excludedInstructionFiles,
           toolFilters.length > 0,
         );
-    const initialPromptSuggestions = suggestsPrompts(config) ? this.#promptSuggestions() : undefined;
     const openBotFlagEnvironment = { ...openBotSettings.env, ...pinnedSettings.env };
     const flagSettings: Settings = {
       ...openBotSettings,
-      ...(initialPromptSuggestions === false ? { promptSuggestionEnabled: false } : {}),
       ...(openBotSettings.env || pinnedSettings.env ? { env: openBotFlagEnvironment } : {}),
     };
     const sandbox = config.workspaceOnly
@@ -3077,7 +3075,6 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
               {
                 ...signInSettings,
                 ...openBotSettings,
-                ...(initialPromptSuggestions === false ? { promptSuggestionEnabled: false } : {}),
                 env: { ...signInSettings.env, ...openBotFlagEnvironment },
                 ...(sandbox ? { sandbox } : {}),
               },
@@ -6379,6 +6376,8 @@ const writeClaudeFlagSettings = Effect.fn("ClaudeAgentClient.writeFlagSettings")
 });
 
 const CLAUDE_ALWAYS_LOADED_OPENBOT_TOOLS: ReadonlySet<string> = new Set([
+  ROUTINE_NO_UPDATE_TOOL,
+  REACTION_TOOL,
   "tool_search",
   "tool_describe",
   "tool_call",

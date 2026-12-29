@@ -25,7 +25,7 @@ import type { McpProbeOutcome, McpToolArguments, McpToolCallResult } from "../mc
 import { providerMcpServerName } from "../mcp-provider-shapes";
 import { redactMcpSecrets } from "../mcp-redaction";
 import { dataMissingFromText } from "../mcp-result-text";
-import { splitsSurrogatePair } from "../model-text-limit";
+import { capHeadTailText } from "../model-text-limit";
 import type { DynamicToolResult } from "../protocol";
 import type { McpGateway, McpGatewayFailed } from "./mcp-gateway";
 import { type MissingChatTools, type MissingChatToolsNote, missingChatToolsNote } from "./missing-chat-tools";
@@ -248,28 +248,14 @@ export function mcpServerNotForAgent(servers: AgentMcpServers, agentId: string, 
 
 const MCP_TOOL_TEXT_MAX_CHARS = 48_000;
 const MCP_TOOL_TOTAL_MAX_CHARS = 96_000;
-const MCP_TOOL_NOTICE_RESERVE = 48;
-
-function capMcpToolText(text: string, maxChars = MCP_TOOL_TEXT_MAX_CHARS): string {
-  if (text.length <= maxChars) return text;
-  if (maxChars <= MCP_TOOL_NOTICE_RESERVE) {
-    const end = Math.max(0, maxChars);
-    return text.slice(0, splitsSurrogatePair(text, end) ? end - 1 : end);
-  }
-  const usable = maxChars - MCP_TOOL_NOTICE_RESERVE;
-  const headTarget = Math.floor(usable * 0.75);
-  const tailTarget = usable - headTarget;
-  const headEnd = splitsSurrogatePair(text, headTarget) ? headTarget - 1 : headTarget;
-  const rawTailStart = text.length - tailTarget;
-  const tailStart = splitsSurrogatePair(text, rawTailStart) ? rawTailStart + 1 : rawTailStart;
-  const omitted = tailStart - headEnd;
-  return `${text.slice(0, headEnd)}\n...[truncated ${omitted} chars]...\n${text.slice(tailStart)}`;
-}
 
 export function mcpToolCallResponse(answer: McpToolCallResult, copiesItsData = false): DynamicToolResult {
   const decoded = CallToolResultSchema.safeParse(answer);
   if (!decoded.success)
-    return { success: true, contentItems: [{ type: "inputText", text: capMcpToolText(JSON.stringify(answer)) }] };
+    return {
+      success: true,
+      contentItems: [{ type: "inputText", text: capHeadTailText(JSON.stringify(answer), MCP_TOOL_TEXT_MAX_CHARS) }],
+    };
   const result = decoded.data;
   const contentItems: DynamicToolResult["contentItems"] = [];
   let remaining = MCP_TOOL_TOTAL_MAX_CHARS;
@@ -277,14 +263,14 @@ export function mcpToolCallResponse(answer: McpToolCallResult, copiesItsData = f
   let omittedItems = 0;
   let omittedChars = 0;
   const pushText = (raw: string) => {
-    const capped = capMcpToolText(raw, MCP_TOOL_TEXT_MAX_CHARS);
+    const capped = capHeadTailText(raw, MCP_TOOL_TEXT_MAX_CHARS);
     if (remaining <= 0 || (capped.length > remaining && remaining < 200)) {
       omittedItems += 1;
       omittedChars += raw.length;
       remaining = 0;
       return;
     }
-    const text = capped.length <= remaining ? capped : capMcpToolText(raw, remaining);
+    const text = capped.length <= remaining ? capped : capHeadTailText(raw, remaining);
     remaining = Math.max(0, remaining - text.length);
     totalTextChars += text.length;
     contentItems.push({ type: "inputText", text });
@@ -307,7 +293,7 @@ export function mcpToolCallResponse(answer: McpToolCallResult, copiesItsData = f
         const last = contentItems[index];
         if (last?.type === "inputText") {
           const target = Math.max(0, last.text.length - overflow);
-          last.text = capMcpToolText(last.text, target);
+          last.text = capHeadTailText(last.text, target);
           break;
         }
       }

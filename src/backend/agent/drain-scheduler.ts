@@ -1940,15 +1940,20 @@ export class DrainScheduler {
             (item) => item.delivery.sender.kind === "routine" && !this.#routines.continuesWait(item.delivery.id),
           );
           const localTime = hasRunClock ? null : zonedTime(new Date().toISOString(), turnTimezone);
-          const sharedComputers = client.turnContext
-            ? batch.reduce<readonly ClientComputerInfo[]>((found, item) => {
-                if (found.length > 0 || item.delivery.sender.kind !== "user") return found;
-                return this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id);
-              }, [])
-            : [];
+          const sharedComputersEntry = client.turnContext
+            ? batch.reduce<{ computers: readonly ClientComputerInfo[]; senderName: string | undefined } | null>(
+                (found, item) => {
+                  if (found || item.delivery.sender.kind !== "user") return found;
+                  const member = this.#mailbox.senderMember(item.delivery.messageId);
+                  const computers = this.#hooks.sharedComputers(member?.id);
+                  return computers.length > 0 ? { computers, senderName: member?.name } : null;
+                },
+                null,
+              )
+            : null;
           const sharedComputersNote = client.turnContext
-            ? sharedComputers.length > 0
-              ? userComputerTurnNote(sharedComputers)
+            ? sharedComputersEntry
+              ? userComputerTurnNote(sharedComputersEntry.computers, sharedComputersEntry.senderName)
               : ""
             : undefined;
           const params = {
