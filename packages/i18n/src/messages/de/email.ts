@@ -20,6 +20,8 @@ export const messages = {
   "email.list.label": "Verläufe",
   "email.list.empty": "Keine E-Mails",
   "email.list.noMatch": "Keine passenden E-Mails",
+  "email.list.unsearchable":
+    "Der Mailserver von {mailboxes} kann keine E-Mails durchsuchen. Suche im Webmail deines E-Mail-Anbieters.",
   "email.list.clear": "Suche und Filter zurücksetzen",
   "email.list.loading": "E-Mails werden geladen",
 
@@ -70,6 +72,10 @@ export const messages = {
   "email.filter.remove": "Filter {name} entfernen",
   "email.filter.fromName": "Von {name}",
   "email.filter.showAnyone": "E-Mails von allen Absendern zeigen",
+  "email.filter.anyTag": "Alle Tags",
+  "email.sort.label": "Sortieren nach",
+  "email.sort.date": "Datum",
+  "email.sort.tags": "Tags",
 
   "email.senders.label": "Absender, die nach {folder} gehen",
   "email.senders.add": "Absender hinzufügen",
@@ -101,6 +107,8 @@ export const messages = {
   "email.thread.attachments": "Anhänge",
   "email.attachment.save": "{name} speichern",
   "email.thread.truncated": "Diese Nachricht ist zu lang, um sie vollständig zu zeigen.",
+  "email.thread.draftNotEditable":
+    "Du kannst diesen Entwurf hier nicht ändern, weil er Formatierung oder Anhänge enthält oder zu lang ist. Ändere ihn in der E-Mail-App, in der du ihn geschrieben hast.",
   "email.thread.content": "Nachrichteninhalt",
   "email.thread.showPictures": "Bilder zeigen",
   "email.thread.loading": "Verlauf wird geladen",
@@ -160,7 +168,9 @@ export const messages = {
   "email.rules.noMatch": "Keine Regeln passen zu „{query}“",
   "email.toast.undo": "Rückgängig",
   "email.toast.moved": "Nach {folder} verschoben",
+  "email.toast.archiving": "Wird archiviert…",
   "email.toast.archived": "Archiviert",
+  "email.toast.archiveFailed": "Die Nachricht konnte nicht archiviert werden.",
   "email.toast.deleted": "{name} gelöscht",
   "email.toast.senderTo": "E-Mails von {name} gehen nach {folder}",
   "email.toast.senderInbox": "E-Mails von {name} bleiben im Posteingang",
@@ -217,6 +227,9 @@ export const messages = {
   "email.compose.send": "Senden",
   "email.compose.sent": "Gesendet",
   "email.compose.saveFailed": "Entwurf nicht gespeichert",
+  "email.compose.senderReplaced": "Von {address} gesendet",
+  "email.compose.senderReplacedHint":
+    "Gmail hat {alias} nicht verwendet. Prüfe in Gmail unter „Einstellungen > Konten > Senden als“, ob die Adresse hinzugefügt und bestätigt ist.",
   "email.compose.failed": "Die E-Mail konnte nicht gesendet werden.",
   "email.compose.tooManyRecipients": "Verwende höchstens {limit} Adressen in „An“, „Cc“ und „Bcc“.",
   "email.compose.invalidRecipients": "Korrigiere die rot markierten Adressen.",
