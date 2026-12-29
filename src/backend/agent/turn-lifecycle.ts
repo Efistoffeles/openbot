@@ -32,6 +32,7 @@ import {
   isAgentContextCategories,
   isAgentModel,
   isReasoningEffort,
+  isTeammateRequest,
   isTurnRetryWait,
   latestTurnAnswer,
   NO_ANSWER_NOTICE_ITEM_TYPE,
@@ -7279,7 +7280,11 @@ export class TurnLifecycle {
         !turnShowsResult &&
         selfStartedTurn(running, deliveries) &&
         !(laneTaskId !== null && this.#hooks.startedThread(agentId, laneTaskId));
-      const answeredBeforeHandOff = ownLane && answeredOnly && failover?.movesToBackup;
+      const answeredBeforeHandOff =
+        ownLane &&
+        answeredOnly &&
+        failover?.movesToBackup &&
+        deliveries.every(({ delivery }) => isTeammateRequest(delivery));
       this.#noteGreetingTurn(
         turnId,
         deliveries.map(({ delivery }) => delivery.id),

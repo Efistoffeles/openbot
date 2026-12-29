@@ -2497,6 +2497,64 @@ try {
       return { request: "completed", replies: replies().length, status: ended.status, quiet: ended.quiet };
     });
 
+  await check("a hand-off after a thank-you for a teammate's result keeps the failure notification", async () => {
+    await rm(heldTurnFile, { force: true });
+    await restart();
+    const worker = await createCodex("Delegated worker");
+    const lead = await createCodex("Delegating lead", automaticBackups);
+    const nextTurn = (label: string, before: typeof codexTools) =>
+      waitFor(label, () => (codexTools === before ? null : codexTools));
+    const since = events.length;
+    let earlier = codexTools;
+    const userRequestId = await submit(lead.id, "hold-until-asked");
+    const leadTurn = await nextTurn("the lead to start", earlier);
+    earlier = codexTools;
+    await leadTurn(
+      "send_message",
+      { recipientAgentIds: [worker.id], text: "hold-until-worked", expectsReply: true },
+      true,
+    );
+    const workerTurn = await nextTurn("the worker to start", earlier);
+    writeFileSync(join(root, "hold-asked"), "");
+    await waitFor(
+      "the lead to finish asking",
+      () => mailbox.getDelivery(userRequestId)?.delivery.status === "completed",
+    );
+    const request = service.listQueue(worker.id).deliveries.find(({ sender }) => sender.kind === "agent");
+    assert.ok(request, "The worker has the request.");
+    earlier = codexTools;
+    await workerTurn(
+      "send_message",
+      {
+        recipientAgentIds: [lead.id],
+        text: "answered-then-capacity",
+        replyToMessageId: request.messageId,
+        expectsReply: false,
+      },
+      true,
+    );
+    writeFileSync(join(root, "hold-worked"), "");
+    const resultTurn = await nextTurn("the lead to read the result", earlier);
+    const result = service
+      .listQueue(lead.id)
+      .deliveries.find(({ replyToMessageId }) => replyToMessageId === request.messageId);
+    assert.ok(result, "The lead has the result.");
+    await resultTurn(
+      "send_message",
+      { recipientAgentIds: [worker.id], text: "Thank you.", replyToMessageId: result.messageId, expectsReply: false },
+      true,
+    );
+    writeFileSync(heldTurnFile, "release");
+    const ended = await waitFor("the lead to stop", () =>
+      events
+        .slice(since)
+        .find((event) => event.type === "turn-completed" && event.agentId === lead.id && event.status === "failed"),
+    );
+    const alert = notificationForAgentEvent(ended, service.listAgents(), translateFor("en"), "all");
+    assert.equal(alert?.body, translateFor("en")("notification.failed"), "The user learns that the answer is missing.");
+    return { alert: alert.body };
+  });
+
   await check("a silent turn that did no work moves to the backup model", async () => {
     await restart();
     const agent = await createCodex("Silent stall", automaticBackups);
