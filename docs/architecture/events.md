@@ -140,7 +140,7 @@ send it as `system_webhook_delivery`, at most 60 each minute (`HostAnalytics.han
 The report has no route ID, delivery ID, secret, event type or body. A request that Signal refuses
 before the host does not reach it: Signal counts its answers by status and its waits for the host in
 `/metrics` (`openbot_remote_webhook_*`), and the capacity reporter sends the change of each 5 minutes
-in `signal_capacity`. `bun run test:webhook-analytics` checks the host side. See
+in `signal_capacity`. See
 [ANALYTICS.md](../../ANALYTICS.md).
 
 ### Workflow webhook triggers
@@ -164,6 +164,15 @@ triggers, and the `ingress` socket sends it to Signal. The account service check
 with the host's GitHub sign-in; D1 keeps none of them. Signal gives each event to every host that
 watches its repository, and the host answers with `github-delivery-result`.
 
+The route needs a host credential. While a GitHub trigger is active, `SignalIngress` asks
+`WebhookRelay.repairHost` to register the host before it opens the socket when the credential is
+missing, and once more after a `host_unauthorized` answer. It is an automatic register, so a removed
+host stays removed. The GitHub catalog then has `hostRemoved`, and the trigger shows **Connect again**
+on that computer (`events:connect-again`). A later refusal in the same run gives `hostRefused`: OpenBot does not replace the credential again, so two
+copies of one server do not take it from each other, and the trigger shows the general warning with
+**Connect again**. For other faults the catalog has `reconnecting`. The fields are optional: older
+clients drop them and show the general warning.
+
 `Workflows.receiveGitHub` records each delivery in `workflow_github_deliveries`, without the body,
 the newest 50 per trigger (`WORKFLOW_GITHUB_DELIVERY_LIMIT`). A delivery ID that is there already
 records nothing. A delivery is `started`, `waiting` (its item has an open run), or `skipped` with a
@@ -176,7 +185,13 @@ reason:
 - `refused`: the run could not start.
 - `offline`: the host lost its GitHub route. Signal does not keep events for a host that is offline,
   and GitHub does not send them again, so the history shows the gap. Gaps closer than 2 minutes are
-  one gap.
+  one gap. A gap across a restart or an update shows too: while it holds the route, `GitHubRelay`
+  saves the time each minute and at quit in `openbot-github-route-held-v1.json` in the server data
+  folder, and the first `github-ready` after a start records the gap from that time. When no
+  GitHub trigger is active, the file is deleted, so a new trigger shows no gap. For a
+  workflow made after the gap started, the gap starts when the workflow was made
+  (`workflows.created_at`), and it gets no row when 2 minutes or less of the gap remain. A trigger
+  added later to an older workflow still gets the full gap.
 
 `workflow_github_runs` links a run to its item. When a run ends, the oldest waiting delivery of its
 item starts. The event, marked as data, is the trigger's output.
@@ -227,14 +242,17 @@ only an owner or admin changes a Telegram node (`route-workflows.ts`).
 ### Workflow Slack triggers
 
 A Slack trigger uses the Slack connection of the host's messaging. It has no route, secret or table
-of its own. The only event is `app_mention` in a channel. `MessagingService` gives each mention in a
-channel (not a direct message, not a reply in an existing conversation) to `Workflows.receiveSlack`
-before it goes to an agent. The trigger matches the connection, the channel (empty: any) and a text
-filter (`slack-matching.ts`). Slack has no people filter: the host has no catalog of Slack people. A
+of its own. `MessagingService` gives explicit channel mentions to `Workflows.receiveSlack` before
+they go to an agent. Direct messages, ordinary replies, replies from a person the agent pinged,
+and stop commands in linked threads keep their usual routes. The trigger matches the connection,
+the channel and a text filter (`slack-matching.ts`). An empty channel matches any channel. An empty
+text filter matches only outside linked threads. In a linked thread the mention must contain the
+filter text after the host trims the filter. The match ignores case. Slack has no people filter. A
 matched mention starts one run for each trigger, with source `slack` (schema v53) and the idempotency
 key `slack:<node>:<channel>:<message timestamp>`, because a Slack timestamp is unique only in its
-channel. A workflow with an open run skips the mention; when all matched triggers skip it, OpenBot
-adds the failed reaction to the message.
+channel. If any workflow starts or queues a run, the agent does not get the mention. If all matches
+skip it, a linked thread keeps the mention with the agent. In an unlinked thread OpenBot adds the
+failed reaction.
 
 The run payload is the mention, marked as data, with the file names, types and sizes but not their
 addresses, because these need the bot token. A Slack output reads the channel, message and thread
