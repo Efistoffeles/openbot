@@ -1457,6 +1457,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         reportShown: (report) => this.#reportShown(report),
         turnActive: (agentId, threadId) => this.#store.database.readActiveTurnId(agentId, threadId) !== null,
         selfStartedTurn: (turnId) => this.#turn.selfStartedTurn(turnId),
+        unpromptedTurn: (turnId) => this.#turn.unpromptedTurn(turnId),
         backgroundWork: (agentId, threadId) => this.#turn.hasThreadBackgroundWork(agentId, threadId),
         waitsForUser: (agentId, threadId) => this.#attention.waitsForUser(agentId, threadId),
         activeRoutineIds: (agentId) => this.#routines.activeRoutineIds(agentId),

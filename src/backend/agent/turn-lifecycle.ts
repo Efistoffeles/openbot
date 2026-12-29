@@ -1235,6 +1235,10 @@ export class TurnLifecycle {
     );
   }
 
+  unpromptedTurn(turnId: string): boolean {
+    return this.#runningTurns.get(turnId)?.unprompted === true;
+  }
+
   selfStartedOrigins(turnId: string): readonly string[] | null {
     const running = this.#runningTurns.get(turnId);
     if (!running || !this.selfStartedTurn(turnId)) return null;
