@@ -1899,12 +1899,19 @@ export class MailboxStore {
     });
   }
 
-  onlyInformationalUpdatesOpen(agentId: string, taskId: string): boolean {
+  onlyReadsInformationalUpdates(agentId: string, taskId: string, activeTurnId: string | null): boolean {
     const messages = this.#messagesById();
     const open = this.#openDeliveriesOf(agentId).filter((delivery) => this.#taskIdOf(delivery, messages) === taskId);
+    if (
+      open.length === 0 ||
+      !open.every((delivery) => isInformationalTaskUpdate(this.#requireMessage(delivery.messageId, messages), delivery))
+    )
+      return false;
     return (
-      open.length > 0 &&
-      open.every((delivery) => isInformationalTaskUpdate(this.#requireMessage(delivery.messageId, messages), delivery))
+      activeTurnId === null ||
+      open.some(({ id, status, turnId }) =>
+        turnId === null ? status === "starting" : turnId === activeTurnId && !this.steeredIntoOtherWork(id),
+      )
     );
   }
 

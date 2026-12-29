@@ -179,7 +179,6 @@ export interface AgentTasksHooks {
   reportShown(report: ShownTaskReport): Effect.Effect<void>;
   turnActive(agentId: string, threadId: string): boolean;
   selfStartedTurn?: (turnId: string) => boolean;
-  unpromptedTurn?: (turnId: string) => boolean;
   sideProgress?: (taskId: string) => string | undefined;
   sideSessionActive?: (taskId: string) => boolean;
   backgroundWork(agentId: string, threadId: string): boolean;
@@ -1855,10 +1854,10 @@ export class AgentTasks implements TaskLanes {
   }
 
   #onlyReadsUpdates({ agentId, taskId, threadId }: AgentThreadRecord): boolean {
-    if (this.#hooks.sideProgress?.(taskId) || !this.#mailbox.onlyInformationalUpdatesOpen(agentId, taskId))
-      return false;
-    const turnId = this.#conversation.loadedExecutionSnapshot(threadId)?.activeTurnId;
-    return turnId ? !this.#hooks.unpromptedTurn?.(turnId) : !this.#hooks.turnActive(agentId, threadId);
+    if (this.#hooks.sideProgress?.(taskId)) return false;
+    const turnId = this.#conversation.loadedExecutionSnapshot(threadId)?.activeTurnId ?? null;
+    if (turnId === null ? this.#hooks.turnActive(agentId, threadId) : this.#inSelfStartedTurn(turnId)) return false;
+    return this.#mailbox.onlyReadsInformationalUpdates(agentId, taskId, turnId);
   }
 
   #briefedIn(taskId: string, brief: TaskBrief): void {
