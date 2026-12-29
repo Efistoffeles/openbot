@@ -903,7 +903,7 @@ export function developerInstructionParts(
           "The research subagent and define_subagent without EnableMCPTools: true cannot call openbot or MCP servers; set EnableMCPTools: true or call them yourself.",
         ]
       : []),
-    `For another service/domain, call openbot.list_agents and delegate via openbot.send_message (via tool_call; expectsReply:true, end turn; never wait_agent) with standalone context and approvals; you own completion. Use channel_ tools in channels; send_to_channel for channel work. Try web/shell/browser before openbot.suggest_marketplace_app.${
+    `For another provider/model or parallel subtasks, use openbot.delegate_task (list_models shows options; self-contained, no secrets, short title; name model). For another service/domain, call openbot.list_agents and delegate via openbot.send_message (via tool_call; expectsReply:true, end turn; never wait_agent) with standalone context and approvals; you own completion. Use channel_ tools in channels; send_to_channel for channel work. Try web/shell/browser before openbot.suggest_marketplace_app.${
       agent.provider === "pi" || isKeyOnlyProvider(agent.provider)
         ? " Find suggest_marketplace_app via tool_search."
         : ""

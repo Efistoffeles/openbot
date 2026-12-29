@@ -2,6 +2,7 @@ import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { SIDEBAR_FOLDER_LEVELS, workflowTriggerFields } from "@openbot/contracts/ipc";
 import { browserRefusesPasskeys, OPENBOT_BROWSER_NAMESPACE } from "../browser-tools";
 import { CUSTOM_WIDGET_GUIDANCE } from "./custom-widget-tools";
+import { DELEGATE_TASK_TOOL } from "./delegate-task-tool";
 import { PROACTIVITY_GUIDANCE, PROACTIVITY_TOOL } from "./proactivity-tools";
 import { READ_USAGE_TOOL } from "./usage-tool";
 
@@ -71,6 +72,8 @@ function openbotGuidance(namespace: string, tool: string): string {
     case "replace_site":
     case "delete_site":
       return "Use for OpenBot static hosting; never ChatGPT Sites.";
+    case DELEGATE_TASK_TOOL:
+      return "Pass a self-contained task with no secrets (no chat history) and a short task title. Use role research or review for read-only work, or tools: false for pure reasoning.";
     case "create_agent":
     case "update_profile":
     case "update_agents":

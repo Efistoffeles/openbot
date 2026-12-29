@@ -1452,7 +1452,9 @@ export class DrainScheduler {
     for (const provider of claimed)
       this.#startingAgents.set(provider, [...this.startingAgentIds(provider), delivery.recipientAgentId]);
     let releaseRuntimeRefresh: () => void = () => {};
-    const releaseReservation = this.#memory.reserveTurn();
+    const releaseReservation = this.#memory.reserveTurn(
+      () => confirmedTurnId !== null && this.#hooks.turnEndState(confirmedTurnId) !== null,
+    );
     let turnMayRun = false;
     let startSaved = false;
     let providerStartFailed = false;

@@ -44,6 +44,7 @@ import {
 import { DASHBOARD_PAGE_TOOL_DESCRIPTION, dashboardPageToolSchema } from "./agent/dashboard-page-tools";
 import { dashboardToolSchema } from "./agent/dashboard-tools";
 import { DATA_TOOL_DEFINITIONS } from "./agent/data-tools";
+import { DELEGATE_TASK_TOOL, delegateTaskToolSchema } from "./agent/delegate-task-tool";
 import { deleteAgentToolSchema } from "./agent/delete-agent-tool";
 import { readDocumentToolShape } from "./agent/document-reader";
 import { EMAIL_TOOL_DEFINITIONS } from "./agent/email-tool";
@@ -576,6 +577,12 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
     description:
       "List provider models (id, name, efforts, defaults) and accounts (default first); to change or switch an agent's or your own model/provider, call update_profile next. Pass query to search all models. Read-only.",
     shape: listModelsToolSchema.shape,
+  },
+  {
+    name: DELEGATE_TASK_TOOL,
+    description:
+      "Run a scoped subagent job on any connected provider or model (from list_models). Pass a self-contained task with no secrets and a short task title (no provider/model prefix). Call in parallel for independent subtasks; set tools: false for pure reasoning.",
+    shape: delegateTaskToolSchema.shape,
   },
   {
     name: READ_USAGE_TOOL,

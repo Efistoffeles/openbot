@@ -449,6 +449,13 @@ import { handleStartNewChatTool, type NewChatStart } from "./start-new-chat-tool
 import { PREVIOUS_GAME_FILE_TOOL } from "./studio-history";
 import type { StudioShareHost } from "./studio-share";
 import { STUDIO_VISITOR_DATA_TOOL, studioVisitorData } from "./studio-visitor-data";
+import {
+  DELEGATE_TASK_TOOL,
+  type DelegatedSubagentFailed,
+  type DelegateTaskInput,
+  type DelegateTaskOutcome,
+  delegateTaskToolSchema,
+} from "./subagent-delegation";
 import { keepTeammateApprovals, teammateLimits } from "./teammate-limits";
 import { ANSWER_TEAMMATE_QUESTION_TOOL, type TeammateQuestionRelay } from "./teammate-question-relay";
 import { isDynamicToolCall } from "./thread-items";
@@ -779,6 +786,10 @@ export interface OpenBotToolRouterHooks {
   accountUsage(): Effect.Effect<Pick<UsageToolRequest, "usage" | "statuses">, ToolOperationFailed>;
   customEndpoints(): readonly ListedCustomEndpoint[];
   preferredProvider(): AgentProvider;
+  delegateTask(
+    context: { agent: AgentSummary; threadId: string; turnId: string; answerBeforeMs?: number },
+    input: DelegateTaskInput,
+  ): Effect.Effect<DelegateTaskOutcome, DelegatedSubagentFailed>;
   createAgent(
     input: CreateAgentInput,
     configure?: (agent: AgentSummary) => Effect.Effect<AgentSummary, ToolOperationFailed>,
@@ -1710,6 +1721,10 @@ export class OpenBotToolRouter {
               return;
             }
             const tool = toolRequest.params.tool;
+            if (tool === DELEGATE_TASK_TOOL && fromSubagent) {
+              client.respond(toolRequest.id, openBotToolFailure("Delegated subagents cannot spawn further subagents."));
+              return;
+            }
             const correctableFailure = (error: unknown) => Effect.sync(() => this.#describeFailure(tool, error));
             const correctableTool =
               PROFILE_TOOL_NAMES.has(tool) ||
@@ -1719,6 +1734,7 @@ export class OpenBotToolRouter {
               tool.startsWith("channel_") ||
               tool === "list_channels" ||
               tool === "send_to_channel" ||
+              tool === DELEGATE_TASK_TOOL ||
               tool === READ_USAGE_TOOL ||
               tool === "attach_files_to_response" ||
               tool === "read_image" ||
@@ -1763,6 +1779,7 @@ export class OpenBotToolRouter {
               tool === "read_video" ||
               tool === "read_image" ||
               tool === "read_document" ||
+              tool === DELEGATE_TASK_TOOL ||
               tool === DOWNLOAD_FILE_TOOL.name
             ) {
               if (toolRequest.signal?.aborted) return;
@@ -3667,6 +3684,26 @@ export class OpenBotToolRouter {
         },
       );
       return { success: true, contentItems: [{ type: "inputText", text: redactText(JSON.stringify(payload)) }] };
+    }
+
+    if (params.tool === DELEGATE_TASK_TOOL) {
+      const args = delegateTaskToolSchema.parse(params.arguments ?? {});
+      const sender = this.#store.get(senderAgentId);
+      if (!sender) throw new Error("The calling agent no longer exists.");
+      const deadlines = [request.detachAfterMs, request.answerBeforeMs].filter((ms) => ms !== undefined);
+      const result = yield* this.#hooks
+        .delegateTask(
+          {
+            agent: sender,
+            threadId: params.threadId,
+            turnId: params.turnId,
+            ...(deadlines.length > 0 ? { answerBeforeMs: Math.min(...deadlines) } : {}),
+          },
+          args,
+        )
+        .pipe(Effect.result);
+      if (Result.isFailure(result)) return openBotToolFailure(result.failure.reason);
+      return openBotToolResult(result.success);
     }
 
     if (params.tool === READ_USAGE_TOOL) {
