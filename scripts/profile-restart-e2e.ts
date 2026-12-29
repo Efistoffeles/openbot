@@ -41,6 +41,7 @@ async function boot<T>(
 const checks: string[] = [];
 const DATABASE_FILES = ["openbot.db", "openbot.db-wal", "openbot.db-shm"];
 const SERVER_FILE = "openbot-team-server-v2.json";
+const SERVER_TEXT = JSON.stringify({ serverId: "server-1" });
 
 async function removeDatabase(path: string) {
   for (const name of DATABASE_FILES) await rm(join(path, name), { force: true });
@@ -66,7 +67,7 @@ async function keepsLostFiles() {
   const path = join(root, "kept");
   const serverFile = join(path, SERVER_FILE);
   await mkdir(path);
-  await writeFile(serverFile, "server-1");
+  await writeFile(serverFile, SERVER_TEXT);
   assert.deepEqual(await keptRun(path, "one"), { restored: [], agentsAtStart: 0 });
   assert.deepEqual(await readdir(join(path, KEPT_DATA_FOLDER)), ["openbot.db", SERVER_FILE].sort());
 
@@ -74,7 +75,7 @@ async function keepsLostFiles() {
   await rm(serverFile);
   assert.equal(agentFoldersWithoutData(join(`${path}-home`, "OpenBot", "Agents")), 1);
   assert.deepEqual(await keptRun(path, "two"), { restored: ["openbot.db", SERVER_FILE], agentsAtStart: 1 });
-  assert.equal(await readFile(serverFile, "utf8"), "server-1");
+  assert.equal(await readFile(serverFile, "utf8"), SERVER_TEXT);
   checks.push("Restore the database and the server file that were removed between two starts");
 
   assert.deepEqual(await keptRun(path, "three", () => removeDatabase(path)), { restored: [], agentsAtStart: 2 });
@@ -103,6 +104,32 @@ async function keepsLostFiles() {
   assert.equal(earlierDatabase.prepare("SELECT count(*) AS count FROM projection_agents").get()?.count, 7);
   earlierDatabase.close();
   checks.push("Use a backup that the user put back, and keep the database that it replaced");
+
+  const agentCount = (name: string) => {
+    const opened = new DatabaseSync(join(path, KEPT_DATA_FOLDER, name));
+    const count = opened.prepare("SELECT count(*) AS count FROM projection_agents").get()?.count;
+    opened.close();
+    return count;
+  };
+  await keptRun(path, "nine", () => removeDatabase(path));
+  await copyFile(backup, join(path, "openbot.db"));
+  assert.deepEqual(await keptRun(path, "ten"), { restored: [], agentsAtStart: 6 });
+  const replacedNames = (await readdir(join(path, KEPT_DATA_FOLDER))).filter(
+    (name) => name.startsWith("earlier-") && name.endsWith(".db") && !earlier.includes(name),
+  );
+  assert.deepEqual(replacedNames.map(agentCount), [8]);
+  checks.push("Keep the changes that only the WAL has when a backup replaces a removed database");
+
+  await rm(serverFile);
+  await writeFile(join(path, KEPT_DATA_FOLDER, SERVER_FILE), "{");
+  assert.deepEqual((await keptRun(path, "eleven")).restored, []);
+  assert.equal((await readdir(path)).includes(SERVER_FILE), false);
+  checks.push("Do not restore a damaged workspace file");
+
+  await rm(join(path, KEPT_DATA_FOLDER, SERVER_FILE), { force: true });
+  await mkdir(join(path, KEPT_DATA_FOLDER, SERVER_FILE));
+  assert.deepEqual((await keptRun(path, "twelve")).restored, []);
+  checks.push("Start when a workspace file cannot be restored");
 
   const last = new DatabaseSync(join(path, "openbot.db"));
   assert.equal(last.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");

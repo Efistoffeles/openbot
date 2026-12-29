@@ -1,4 +1,4 @@
-import { linkSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -22,23 +22,17 @@ export class KeptData {
   readonly #dataPath: string;
   readonly #folder: string;
   readonly #files: readonly string[];
-  readonly #now: () => Date;
   #timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(dataPath: string, files: readonly string[], now: () => Date = () => new Date()) {
+  constructor(dataPath: string, files: readonly string[]) {
     this.#dataPath = dataPath;
     this.#folder = join(dataPath, KEPT_DATA_FOLDER);
     this.#files = files;
-    this.#now = now;
   }
 
   restore(): string[] {
     const restored = this.#restoreDatabase() ? [DATABASE] : [];
-    for (const name of this.#files) {
-      if (identity(this.#source(name)) || !identity(this.#kept(name))) continue;
-      linkSync(this.#kept(name), this.#source(name));
-      restored.push(name);
-    }
+    for (const name of this.#files) if (this.#restoreFile(name)) restored.push(name);
     if (restored.length > 0) logger.warn(`Restored missing data files: ${restored.join(", ")}.`);
     return restored;
   }
@@ -72,6 +66,21 @@ export class KeptData {
     return join(this.#folder, name);
   }
 
+  #restoreFile(name: string): boolean {
+    try {
+      if (identity(this.#source(name)) || !identity(this.#kept(name))) return false;
+      if (!holdsJson(this.#kept(name))) {
+        rmSync(this.#kept(name));
+        return false;
+      }
+      linkSync(this.#kept(name), this.#source(name));
+      return true;
+    } catch (error) {
+      logger.warn(`Could not restore ${name}.`, toLogValue(error));
+      return false;
+    }
+  }
+
   #restoreDatabase(): boolean {
     const database = this.#source(DATABASE);
     const wal = this.#source(WAL);
@@ -79,7 +88,7 @@ export class KeptData {
     const current = identity(database);
     if (!kept) return false;
     if (current && (current.id === kept.id || holdsWorkspace(database))) {
-      if (!identity(wal)) rmSync(this.#kept(WAL), { force: true });
+      if (current.id === kept.id && !identity(wal)) rmSync(this.#kept(WAL), { force: true });
       return false;
     }
     const keptWal = identity(this.#kept(WAL));
@@ -110,13 +119,13 @@ export class KeptData {
   }
 
   #retire(kept: FileIdentity, current: FileIdentity): void {
-    if (kept.size === current.size && kept.modified === current.modified) {
-      rmSync(this.#kept(WAL), { force: true });
+    const keptWal = identity(this.#kept(WAL));
+    if (!keptWal && kept.size === current.size && kept.modified === current.modified) {
       rmSync(this.#kept(DATABASE), { force: true });
       return;
     }
     const stamp = this.#stamp();
-    if (identity(this.#kept(WAL))) this.#setAside(this.#kept(WAL), `earlier-${stamp}.db-wal`);
+    if (keptWal) this.#setAside(this.#kept(WAL), `earlier-${stamp}.db-wal`);
     this.#setAside(this.#kept(DATABASE), `earlier-${stamp}.db`);
     logger.warn(`Another file replaced the database. The earlier one is earlier-${stamp}.db in ${KEPT_DATA_FOLDER}.`);
   }
@@ -138,7 +147,7 @@ export class KeptData {
   }
 
   #stamp(): string {
-    return this.#now().toISOString().replaceAll(":", "-");
+    return new Date().toISOString().replaceAll(":", "-");
   }
 }
 
@@ -160,6 +169,16 @@ function identity(path: string): FileIdentity | null {
   } catch (error) {
     if (isMissingFileError(error)) return null;
     throw error;
+  }
+}
+
+function holdsJson(path: string): boolean {
+  const text = readFileSync(path, "utf8");
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
   }
 }
 
