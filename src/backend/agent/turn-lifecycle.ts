@@ -743,6 +743,12 @@ export interface TurnHooks {
   mayContinueOnBackup(agentId: string, turnId: string): boolean;
   channelResultPosted(deliveryId: string): boolean;
   channelAnswerMissing(deliveryId: string): boolean;
+  channelMessagesUnread(
+    agentId: string,
+    threadId: string,
+    turnId: string,
+    messageIds: readonly string[],
+  ): Effect.Effect<void>;
   channelWaitsForMember(deliveryId: string): boolean;
   requeueChannelDelivery(deliveryId: string, continueWork?: boolean, backupWait?: boolean): Effect.Effect<boolean>;
   keepChannelDelivery(
@@ -8055,6 +8061,14 @@ export class TurnLifecycle {
     turnId: string,
     reported: readonly string[],
   ) {
+    const channelMessageIds = reported.filter((messageId) => !this.#mailbox.getDelivery(messageId));
+    if (channelMessageIds.length > 0)
+      yield* this.#hooks.channelMessagesUnread(
+        agentId,
+        this.#conversation.publicThreadId(agentId, threadId),
+        turnId,
+        channelMessageIds,
+      );
     const deliveryIds = reported.filter((deliveryId) => this.#mailbox.steeredIntoOtherWork(deliveryId));
     if (deliveryIds.length === 0) return;
     for (const deliveryId of deliveryIds)
