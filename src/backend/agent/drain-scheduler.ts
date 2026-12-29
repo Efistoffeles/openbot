@@ -84,6 +84,7 @@ import {
 } from "./delivery-content";
 import { localTimeBlock, restartWakeText, type StopNote } from "./developer-instructions";
 import type { DuplicationGate } from "./duplication-gate";
+import type { FailureContext } from "./failure-signal";
 import { handoffHasHistory, unsentHandoff } from "./handoff-history";
 import type { LiveVoiceRelayed } from "./live-voice";
 import type { MailboxSync } from "./mailbox-sync";
@@ -172,7 +173,7 @@ export interface TurnInputHooks {
 
 export interface DrainHooks extends TurnInputHooks {
   apiReference: typeof automaticApiReference;
-  emitError(code: string, error: unknown, agentId?: string): void;
+  emitError(code: string, error: unknown, agentId?: string, context?: FailureContext): void;
   isStopping(): boolean;
   isDeleting(agentId: string): boolean;
   servesModel(model: string, provider: AgentProvider, configRevision: number | null): boolean;
@@ -2541,6 +2542,7 @@ export class DrainScheduler {
                   ? reason
                   : error,
               delivery.recipientAgentId,
+              followUp ? { causeCode: classifyFailure(error) } : undefined,
             );
           this.scheduleDrain(delivery.recipientAgentId);
           if (delivery.sender.kind === "agent") this.scheduleDrain(delivery.sender.agentId);

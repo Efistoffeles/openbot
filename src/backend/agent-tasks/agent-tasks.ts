@@ -1848,9 +1848,20 @@ export class AgentTasks implements TaskLanes {
     for (const [taskId, brief] of this.#briefTurns) {
       if (brief.laneTaskId !== laneTaskId || (turnIds !== null && !turnIds.has(brief.turnId))) continue;
       const task = this.#startedBy(agentId, taskId);
-      if (task && !this.#finished(task) && !this.#mailbox.onlyInformationalUpdatesOpen(agentId, taskId)) return true;
+      if (task && !this.#finished(task) && !this.#onlyReadsUpdates(task)) return true;
     }
     return false;
+  }
+
+  #onlyReadsUpdates({ agentId, taskId, threadId }: AgentThreadRecord): boolean {
+    if (this.#hooks.sideProgress?.(taskId) || !this.#mailbox.onlyInformationalUpdatesOpen(agentId, taskId))
+      return false;
+    const turnId = this.#conversation.loadedExecutionSnapshot(threadId)?.activeTurnId;
+    if (!turnId) return !this.#hooks.turnActive(agentId, threadId);
+    return (
+      this.#mailbox.laneRunningTurnIds(agentId, taskId).includes(turnId) ||
+      this.#mailbox.startingDeliveriesForAgent(agentId, taskId).length > 0
+    );
   }
 
   #briefedIn(taskId: string, brief: TaskBrief): void {
