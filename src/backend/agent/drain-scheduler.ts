@@ -1759,9 +1759,13 @@ export class DrainScheduler {
               appChrome: appChrome && index === openThreadsItem,
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(agent.provider),
               provider: agent.provider,
-              sharedComputers: client.turnContext
-                ? undefined
-                : this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id),
+              ...(client.turnContext
+                ? {}
+                : {
+                    sharedComputers: this.#hooks.sharedComputers(
+                      this.#mailbox.senderMember(item.delivery.messageId)?.id,
+                    ),
+                  }),
               sender: this.#mailbox.senderMember(item.delivery.messageId),
               senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               closedQuestions: this.#hooks.closedQuestions(item.delivery.id),

@@ -23,7 +23,7 @@ import { finishCheckPrompt } from "../src/backend/agent/finish-check";
 import { renderProviderHandoff } from "../src/backend/agent/handoff-history";
 import { mcpToolCallResponse } from "../src/backend/agent/mcp-tools";
 import { NATURAL_TURN_REMINDER } from "../src/backend/agent/openbot-personality";
-import { OPENBOT_TOOL_RESULT_MAX_CHARS, openBotToolResult } from "../src/backend/agent/openbot-tool-result";
+import { openBotToolResult } from "../src/backend/agent/openbot-tool-result";
 import { RunawayRepetitionWatch } from "../src/backend/agent/runaway-repetition";
 import {
   BUILTIN_TOOL_CATALOG,
@@ -806,23 +806,24 @@ const CASES: readonly CheckCase[] = [
     },
   },
   {
-    name: "openBotToolResult caps oversized JSON payloads cleanly",
+    name: "openBotToolResult preserves valid JSON for large payloads",
     run: () => {
       const small = openBotToolResult({ ok: true, count: 3 });
       assert.equal(small.success, true);
       assert.equal(small.contentItems[0]?.text, '{"ok":true,"count":3}');
 
-      const oversized = openBotToolResult({
+      const largeBody = "z".repeat(160_000);
+      const large = openBotToolResult({
         lead: "START_PAYLOAD",
-        body: "z".repeat(160_000),
+        body: largeBody,
         tail: "END_PAYLOAD",
       });
-      assert.equal(oversized.success, true);
-      const text = oversized.contentItems[0]?.text ?? "";
-      assert.ok(text.includes("START_PAYLOAD"));
-      assert.ok(text.includes("END_PAYLOAD"));
-      assert.ok(text.includes("...[truncated "));
-      assert.ok(text.length < OPENBOT_TOOL_RESULT_MAX_CHARS + 64);
+      assert.equal(large.success, true);
+      const parsed = JSON.parse(large.contentItems[0]?.text ?? "{}");
+      assert.ok(isDynamicRecord(parsed));
+      assert.equal(parsed.lead, "START_PAYLOAD");
+      assert.equal(parsed.body, largeBody);
+      assert.equal(parsed.tail, "END_PAYLOAD");
     },
   },
   {

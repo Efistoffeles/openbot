@@ -130,7 +130,8 @@ async function measureClaudeMcp() {
   const empty = async () => ({ content: [] });
   const openbotDefs = claudeOpenBotTools(empty);
   const browserDefs = claudeBrowserTools(empty);
-  const listed: Array<{ name: string; description?: string; inputSchema: unknown; alwaysLoad: boolean }> = [];
+  const listed: Array<{ name: string; description?: string | undefined; inputSchema: unknown; alwaysLoad: boolean }> =
+    [];
   for (const [serverName, defs] of [
     ["openbot", openbotDefs],
     [OPENBOT_BROWSER_NAMESPACE, browserDefs],
