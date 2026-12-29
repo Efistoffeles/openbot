@@ -57,7 +57,6 @@ const QUEUED_FRAME_DELAY_RATIO = 1.5;
 const RETRY_FULL_WINDOW_MS = 5_000;
 const QUEUE_RETURN_FRAMES = 15;
 const QUEUE_LASTS_MS = 400;
-const MEASURE_AGAIN_FRAMES = 150;
 const HELD_FRAME_DEADLINE_MS = 1_000;
 const MAX_UNACKNOWLEDGED_FRAMES = 120;
 const MAX_REMEMBERED_FRAMES = 4096;
@@ -194,6 +193,7 @@ interface ManagedViewSession {
   lastFrame: BrowserScreencastFrame | null;
   frameSizes: Map<number, SentFrame>;
   unqueuedAckDelayMs: number;
+  unqueuedAckAt: number;
   framesSinceAlone: number;
   framesBeforeQueue: number;
   sendNextFrameAlone: boolean;
@@ -248,6 +248,7 @@ export class BrowserViewGateway {
       lastFrame: null,
       frameSizes: new Map(),
       unqueuedAckDelayMs: Number.POSITIVE_INFINITY,
+      unqueuedAckAt: 0,
       framesSinceAlone: 0,
       framesBeforeQueue: 0,
       sendNextFrameAlone: false,
@@ -642,6 +643,7 @@ export class BrowserViewGateway {
     const delay = now - frame.sentAt;
     if (frame.sentAlone) {
       session.unqueuedAckDelayMs = delay;
+      session.unqueuedAckAt = now;
       session.framesSinceAlone = 0;
       session.sendNextFrameAlone = false;
     } else {
@@ -661,7 +663,7 @@ export class BrowserViewGateway {
     if (delay < FAST_FRAME_ACK_MS) session.limitBytesUntil = 0;
     else if (queued && session.framesBeforeQueue <= QUEUE_RETURN_FRAMES)
       session.limitBytesUntil = now + RETRY_FULL_WINDOW_MS;
-    else if (queued || (slow && session.framesSinceAlone >= MEASURE_AGAIN_FRAMES))
+    else if (queued || (slow && now - session.unqueuedAckAt >= RETRY_FULL_WINDOW_MS))
       session.sendNextFrameAlone ||= framesInFlight(session).bytes > SLOW_VIEW_WINDOW_BYTES;
     session.drawnSequence = input.sequence;
     this.#releaseHeldFrame(session, client, false);
