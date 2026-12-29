@@ -314,6 +314,7 @@ import {
   EMAIL_TOOL_NAMES,
   type EmailToolContext,
   emailSendCardSpec,
+  emailSendFailure,
   writeWorkspaceFile,
 } from "./email-tool";
 import { handleExternalMemoryTool } from "./external-memory";
@@ -370,6 +371,7 @@ import {
   requestedRuntime,
   requestedToolModel,
   requestModels,
+  requireListedAccount,
   requireReasoningEffort,
   requireRunnableChange,
   requireRunnableProvider,
@@ -769,6 +771,8 @@ export interface OpenBotToolRouterHooks {
   hiddenModels(provider: AgentProvider): ReadonlySet<string> | undefined;
   agentModels(choice: Pick<AgentModelChoice, "provider" | "providerAccountId">): AgentModelOption[];
   poolModel?(provider: AgentProvider, model: string): AgentModelOption | undefined;
+  namedAccountModels(provider: AgentProvider, accountId: string): AgentModelOption[];
+  poolsAccount(provider: AgentProvider, accountId: string | undefined): boolean;
   providerAccounts: ProviderAccountRows;
   providerStatuses(): readonly ProviderStatusRow[];
   recheckMissingProviders(providers?: readonly AgentProvider[]): Effect.Effect<void>;
@@ -2087,6 +2091,7 @@ export class OpenBotToolRouter {
           members: true,
           run: (responder) =>
             responder?.automatic ? this.#email.sendWithoutAsking(agentId, letter) : this.#email.send(letter),
+          failure: emailSendFailure,
           ...(automatic
             ? {}
             : {
@@ -5704,10 +5709,22 @@ export class OpenBotToolRouter {
       const caller = this.#requireAgent(senderAgentId);
       const listed = this.#hooks.listModels();
       const statuses = this.#hooks.providerStatuses();
+      const omitsModel = args.provider === undefined && args.model === undefined;
+      const accountProvider = args.provider ?? caller.provider;
+      const accountId =
+        args.providerAccountId === undefined
+          ? undefined
+          : requireListedAccount(
+              accountProvider,
+              args.providerAccountId,
+              this.#hooks.providerAccounts(accountProvider),
+            );
       const sameAsCaller =
-        (args.provider === undefined || args.provider === caller.provider) && args.model === caller.model;
+        accountId === undefined &&
+        (args.provider === undefined || args.provider === caller.provider) &&
+        args.model === caller.model;
       const callerModel =
-        sameAsCaller || (args.provider === undefined && args.model === undefined)
+        sameAsCaller || (accountId === undefined && omitsModel)
           ? (this.#hooks
               .agentModels({ provider: caller.provider, providerAccountId: caller.providerAccountId })
               .find((model) => model.provider === caller.provider && model.id === caller.model) ?? null)
@@ -5716,8 +5733,10 @@ export class OpenBotToolRouter {
         sameAsCaller && callerModel
           ? callerModel
           : requestedToolModel(
-              args,
-              listed,
+              accountId === undefined
+                ? args
+                : { ...args, provider: accountProvider, model: omitsModel ? caller.model : args.model },
+              accountId === undefined ? listed : this.#hooks.namedAccountModels(accountProvider, accountId),
               statuses,
               (provider) => this.#hooks.hiddenModels(provider),
               () => this.#hooks.customEndpoints(),
@@ -5751,7 +5770,8 @@ export class OpenBotToolRouter {
       let folderNotes = folderPlan?.notes ?? [];
       let foldersAdded: string[] = [];
       const requested = named ?? inherited;
-      const reasoningEffort = args.reasoningEffort ?? (inherited ? caller.reasoningEffort : undefined);
+      const reasoningEffort = args.reasoningEffort ?? (omitsModel && requested ? caller.reasoningEffort : undefined);
+      const newAgentAccount = accountId ?? (callerAccount ? caller.providerAccountId : undefined);
       const lateEffort = requested === null ? args.reasoningEffort : undefined;
       const sectionId = this.#sidebarLayout?.getSnapshot().agentAssignments[senderAgentId] ?? null;
       const limits = teammateLimits(caller);
@@ -5775,7 +5795,7 @@ export class OpenBotToolRouter {
                   provider: requested.provider,
                   model: requested.id,
                   ...(reasoningEffort ? { reasoningEffort } : {}),
-                  ...(callerAccount && caller.providerAccountId ? { providerAccountId: caller.providerAccountId } : {}),
+                  ...(newAgentAccount ? { providerAccountId: newAgentAccount } : {}),
                 }
               : {}),
           },
@@ -5808,14 +5828,19 @@ export class OpenBotToolRouter {
                 folderNotes = [...folderNotes, ...granted.notes];
               }
               const configured = this.#store.get(agent.id) ?? agent;
-              if (args.title === undefined && lateEffort === undefined && Object.keys(limits).length === 0)
+              const pin =
+                accountId !== undefined && this.#hooks.poolsAccount(agent.provider, accountId)
+                  ? { pinnedAccountId: accountId }
+                  : {};
+              const settings = { ...limits, ...pin };
+              if (args.title === undefined && lateEffort === undefined && Object.keys(settings).length === 0)
                 return configured;
               return yield* this.#store
                 .updateAgent({
                   agentId: agent.id,
                   ...(args.title === undefined ? {} : { title: args.title }),
                   ...(lateEffort === undefined ? {} : { reasoningEffort: lateEffort }),
-                  ...limits,
+                  ...settings,
                 })
                 .pipe(toToolOperationFailed);
             }).pipe(Effect.catchDefect((cause) => Effect.fail(new ToolOperationFailed({ cause })))),

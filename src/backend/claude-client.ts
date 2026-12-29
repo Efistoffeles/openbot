@@ -156,6 +156,13 @@ import {
   sameClaudeCopy,
 } from "./claude-prepared-compaction";
 import {
+  isShowMessageCall,
+  SHOW_MESSAGE_TOOL,
+  SHOW_MESSAGE_TOOL_DEFINITION,
+  showMessageResult,
+  shownMessageText,
+} from "./claude-show-message";
+import {
   type ClaudeConfigFolderProblem,
   claudeRemembersSignIn,
   findClaudeConfigFolderProblem,
@@ -901,6 +908,8 @@ const BACKGROUND_STOP_CAUSES = {
     "The user left the Claude account of this chat out of the account pool, so OpenBot closed your Claude Code process and this chat continues on another account.",
   agentMoved:
     "The agent moved to another provider or account, so OpenBot closed the earlier session of this chat and this chat continues in a new one.",
+  openBotRestarted:
+    "OpenBot restarted or was closed, for example for an update, and your Claude Code process stopped with it.",
 } as const;
 
 type BackgroundStopCause = keyof typeof BACKGROUND_STOP_CAUSES;
@@ -948,7 +957,7 @@ function unfinishedBackgroundWork(runtime: ThreadRuntime, cause: BackgroundMoveC
   const ended = unreported.length > runtime.endedTaskReports.length ? unreported : [];
   for (const task of [...runtime.backgroundRoster.filter(wanted), ...ended]) {
     const owner = runtime.taskTurns.get(task.id) ?? endedOrigin;
-    add(owner === SUBAGENT_OWNED_TASK ? null : owner, lostBackgroundTaskLine(task, false));
+    add(owner === SUBAGENT_OWNED_TASK ? null : owner, lostBackgroundTaskLine(task, cause === "openBotRestarted"));
   }
   return [...lines].map(([origin, work]) => ({ origin, note: stoppedWorkNote(work, cause) }));
 }
@@ -1169,7 +1178,7 @@ function claudeSettingSources(
   return config.workspaceOnly ? user : [...user, "project", "local"];
 }
 
-const readClaudeSettingsFile = Effect.fn("readClaudeSettingsFile")(function* (path: string) {
+export const readClaudeSettingsFile = Effect.fn("readClaudeSettingsFile")(function* (path: string) {
   const text = yield* Effect.tryPromise(() => readFile(path, "utf8")).pipe(Effect.option);
   if (Option.isNone(text)) return {};
   let parsed: unknown;
@@ -1635,6 +1644,17 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
   unfinishedBackgroundWork(threadId: string, cause: BackgroundMoveCause): UnfinishedBackgroundWork[] {
     const runtime = this.#threads.get(threadId);
     return runtime ? unfinishedBackgroundWork(runtime, cause) : [];
+  }
+
+  unfinishedWorkThreads(): string[] {
+    return [...this.#threads.ids()].filter((id) => {
+      const runtime = this.#threads.get(id);
+      return (
+        runtime?.config.persistSession === true &&
+        !runtime.config.profileGeneration &&
+        unfinishedBackgroundWork(runtime, "openBotRestarted").length > 0
+      );
+    });
   }
 
   canReleaseProcess(): boolean {
@@ -4944,6 +4964,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
         if (turn.toolCalls.has(toolCall.id)) continue;
         const name = claudeBridgedToolName(toolCall.name, toolCall.input);
         turn.toolCalls.set(toolCall.id, { name, input: completedToolInput(toolCall.input) });
+        this.#showMessage(runtime, turn, shownMessageText(toolCall), true);
         if (name !== CLAUDE_REACTION_TOOL) turn.stepNeedsAnswer = true;
         this.#emitToolCall(runtime, toolCall.id, name, false, toolCall.input);
         const plan = foldClaudePlanCall(runtime.plan, toolCall);
@@ -5288,7 +5309,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     returnedPicture = false,
   ): void {
     const turn = runtime.activeTurn;
-    if (!turn) return;
+    if (!turn || isShowMessageCall(name)) return;
     const bridged =
       name === "mcp__openbot__tool_call" && isRecord(input) && calledToolName(input) === "openbot.send_message";
     const message = name === "mcp__openbot__send_message" ? input : bridged ? input.arguments : undefined;
@@ -5437,11 +5458,14 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     const { key, text } = turn.heldUpdate;
     turn.heldUpdate = null;
     turn.updateBlocks.add(key);
-    const shownText = text.trim();
-    if (!shownText) return;
-    this.#speakText(runtime, turn, shownText, true);
+    this.#showMessage(runtime, turn, text.trim());
+  }
+
+  #showMessage(runtime: ThreadRuntime, turn: ActiveTurn, text: string, shownByTool = false): void {
+    if (!text) return;
+    this.#speakText(runtime, turn, text, true);
     const owner = claudeNoteBeforeSteersOwner(turn.id, this.#unreadSteerIds(runtime, turn));
-    this.#emitNarration(runtime, turn, shownText, `${owner}:narration:${turn.narrationCount}`);
+    this.#emitNarration(runtime, turn, text, `${owner}:narration:${turn.narrationCount}`, shownByTool);
   }
 
   #setThinkingBlock(runtime: ThreadRuntime, key: string, text: string, streamed: boolean): void {
@@ -5616,14 +5640,14 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     turn.text = "";
   }
 
-  #emitNarration(runtime: ThreadRuntime, turn: ActiveTurn, text: string, id: string): void {
+  #emitNarration(runtime: ThreadRuntime, turn: ActiveTurn, text: string, id: string, shownByTool = false): void {
     turn.narrationCount += 1;
     this.emit("notification", {
       method: "item/completed",
       params: {
         threadId: runtime.id,
         turnId: turn.id,
-        item: { id, type: "agentMessage", phase: "commentary", text },
+        item: { id, type: "agentMessage", phase: "commentary", text, ...(shownByTool ? { shownByTool } : {}) },
       },
     });
   }
@@ -5803,6 +5827,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
 
   #createOpenBotServers(threadId: string, channelTools: boolean) {
     const call = (namespace: string, name: string, args: unknown, signal?: AbortSignal) => {
+      if (name === SHOW_MESSAGE_TOOL) return Promise.resolve(showMessageResult(args));
       const direct = channelTools && name === "tool_call" ? claudeBridgedToolName(`mcp__openbot__${name}`, args) : "";
       return CLAUDE_TERMINAL_CHANNEL_TOOLS.includes(direct)
         ? Promise.resolve(bridgedTerminalChannelTool(direct))
@@ -6272,6 +6297,7 @@ export function claudeOpenBotTools(
           CLAUDE_ALWAYS_LOADED_OPENBOT_TOOLS.has(definition.name) ? { alwaysLoad: true } : undefined,
         ),
       ),
+    claudeTool(SHOW_MESSAGE_TOOL_DEFINITION, { alwaysLoad: true }),
     ...channel.map((definition) => claudeTool(definition, { alwaysLoad: true })),
   ];
 }
