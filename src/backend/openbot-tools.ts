@@ -867,7 +867,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: "request_api_key",
     description:
-      'Request an API key/token/password via secure form and wait (list_api_keys first; owner/admin only; not external chats). Result: {"status":"saved","name","path"}, skipped, or expired. Use quoted path: KEY="$(cat \'<path>\')" cmd (never print/log/copy/store in workspace).',
+      'Request an API key/token/password via secure form and wait (list_api_keys first; owner/admin only; not external chats). Result: {"status":"saved","name","path"}, {"status":"skipped","next"}, or expired. Use quoted path: KEY="$(cat \'<path>\')" cmd (never print/log/copy/store in workspace).',
     shape: requestApiKeyToolSchema.shape,
   },
   {

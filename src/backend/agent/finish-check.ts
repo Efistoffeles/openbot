@@ -37,6 +37,7 @@ const REQUEST_MESSAGE_MIN_CHARACTERS = 2_000;
 const AGENT_INSTRUCTIONS_CHARACTERS = 4_000;
 const REPLY_CHARACTERS = 2_000;
 const CONTEXT_CHARACTERS = 600;
+const SHORT_REPLY_CHARACTERS = 120;
 const ANSWER_CHARACTERS = 4_000;
 const STEP_LINES = 40;
 const STEP_CHARACTERS = 160;
@@ -51,6 +52,7 @@ const EARLIER_ANSWER_CHARACTERS = 2_000;
 const FORM_LINES = 10;
 const FORM_CHARACTERS = 800;
 const SHOWN_FILES = 20;
+const SHOWN_MESSAGES = 3;
 
 export const FinishCheckResult = Schema.Struct({
   verdict: Schema.Literals(["done", "continue", "user", "blocked", "waiting"]),
@@ -102,6 +104,7 @@ export interface FinishCheckInput {
   completedForms?: readonly string[];
   skippedForms?: readonly string[];
   shownFiles?: readonly string[];
+  shownMessages?: readonly string[];
   continuations: number;
   searched?: boolean;
   awaitsTeammate?: boolean;
@@ -599,6 +602,17 @@ function shownFileLines(files: readonly string[]): string[] {
   ];
 }
 
+function shownMessageLines(messages: readonly string[]): string[] {
+  if (messages.length === 0) return [];
+  return [
+    "",
+    "Messages that the agent already showed to the user in the chat during this request, before its last answer:",
+    ...messages
+      .slice(-SHOWN_MESSAGES)
+      .flatMap((text) => ["<shown-message>", answerPart(tagSafe(text.trim()), ANSWER_CHARACTERS), "</shown-message>"]),
+  ];
+}
+
 export function requestAttachmentLine(attachment: Pick<AttachmentSummary, "kind" | "name">): string {
   return `${attachment.kind === "image" ? "picture" : "file"}: ${attachment.name}`;
 }
@@ -696,22 +710,33 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
   const forms = completedFormLines(input.completedForms ?? []);
   const skipped = input.skippedForms ?? [];
   const files = shownFileLines(input.shownFiles ?? []);
+  const shownMessages = shownMessageLines(input.shownMessages ?? []);
   const attached = requestAttachmentLines(input.requestAttachments ?? []);
   const request = requestParts(input.request);
   const requestPartShown = request.some((text) => text.includes(REQUEST_MIDDLE_LEFT_OUT));
   const later = laterChatLines(input.later ?? []);
   const laterPartShown = later.some((line) => line.includes(LATER_MIDDLE_LEFT_OUT));
   const answer = answerPart(input.answer.trim(), ANSWER_CHARACTERS);
-  const partShown = answer.includes(MIDDLE_LEFT_OUT) || earlier.some((line) => line.includes(MIDDLE_LEFT_OUT));
+  const partShown = [answer, ...earlier, ...shownMessages].some((line) => line.includes(MIDDLE_LEFT_OUT));
   const resultsShortened = shownTools.some(
     (step) => !step.failed && step.result !== undefined && oneLine(step.result).length > resultLimit(step),
   );
   const routineLists = shownTools.filter(listsRoutines);
   const routinesLeftOut = routineLists.some((step) => step.result?.endsWith(ROUTINES_LEFT_OUT));
   const picturesReturned = shownTools.some((step) => step.picture && !step.failed);
-  const routineRunShown = [...(input.later ?? []), ...input.context.slice(-FINISH_CHECK_CONTEXT_MESSAGES)].some(
-    (message) => message.author === ROUTINE_RUN_AUTHOR,
-  );
+  const context = input.context.slice(-FINISH_CHECK_CONTEXT_MESSAGES);
+  const reply = input.request.length === 1 ? input.request[0]?.trim() : undefined;
+  const previous = context.at(-1);
+  const precedingQuestion =
+    input.requestFromUser &&
+    !input.replies?.length &&
+    !input.reports?.length &&
+    reply &&
+    reply.length <= SHORT_REPLY_CHARACTERS &&
+    previous?.author === "assistant"
+      ? previous
+      : undefined;
+  const routineRunShown = [...(input.later ?? []), ...context].some((message) => message.author === ROUTINE_RUN_AUTHOR);
   const routineToolUsed = tools.some((step) => step.tool?.includes("routine"));
   const routineChanged = tools.some((step) => !step.failed && step.result?.startsWith(ACTIVE_ROUTINE));
   const takeoverFinished =
@@ -782,14 +807,16 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
             : []),
         ]
       : []),
-    ...(input.context.length > 0
+    ...(context.length > 0
       ? [
           "",
           'The chat before the request, oldest first. It only explains words in the request such as "this", "it", or "the same", which point to the newest messages here. It is not a part of the request: an earlier topic or task in it is not missing work, unless the request asks for it:',
           "<context>",
-          ...input.context
-            .slice(-FINISH_CHECK_CONTEXT_MESSAGES)
-            .map((message) => `${message.author}: ${clip(oneLine(message.text), CONTEXT_CHARACTERS)}`),
+          ...context.map((message) =>
+            message === precedingQuestion
+              ? `assistant (possible question for this reply): ${answerPart(tagSafe(message.text.trim()), EARLIER_ANSWER_CHARACTERS)}`
+              : `${message.author}: ${clip(oneLine(message.text), CONTEXT_CHARACTERS)}`,
+          ),
           "</context>",
         ]
       : []),
@@ -811,6 +838,7 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
         ]
       : []),
     ...files,
+    ...shownMessages,
     "",
     ...(tools.length === 0
       ? ["The agent used no tools in its last turn."]
@@ -872,6 +900,11 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
       : []),
     "",
     "Choose one verdict:",
+    ...(precedingQuestion
+      ? [
+          'If the user picked an option, use the preceding question to interpret the choice. If the choice only keeps things unchanged, a confirmation completes that part. Check any required action and any separate request. Do not infer a choice or approval from an ambiguous reply. Choose "user" if the choice or approval is still needed.',
+        ]
+      : []),
     ...(input.agentInstructions
       ? [
           'For a request to save or confirm a rule, compare the answer with <agent_instructions>. If the rule is there, a confirmation completes that part. Do not apply the rule to itself or carry out future work described in the confirmation. If the requested edit failed and the file still contradicts the request, choose "continue" to correct the edit even if the answer claims success.',
@@ -887,7 +920,7 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
     '- "continue": unfinished work the agent can do now without the user (partial items, stating next steps and stopping, offering already-requested work, skipping a checkable test/build/page/file, or not trying an alternative after a failure).',
     '- "user": needs user-only input (result-changing choice, missing info, user-only sign-in, payment, cost acceptance, or approval for sending, posting, publishing, buying, spending, deleting, or external changes). Only small defaults (filename, format, order) are "continue".',
     '- "blocked": agent tried available alternatives and cannot proceed without the user fixing the cause (one failed try with no alternative tried is "continue").',
-    'Verify evidence before accepting a block. Choose "continue" if a safe fix, permitted alternative, or independent work remains. For a website password prompt, choose "continue" if saved sessions/logins were skipped (tell it to check list_tabs and list_logins and use submit_secret with a matching loginId). Respect cancellations, refusals, security limits, or human-only steps (e.g. passkey); never suggest bypassing a refusal.',
+    'Verify evidence before accepting a block. Choose "continue" if a safe fix, permitted alternative, or independent work remains. When stopped at a website password/sign-in field or asking the user to sign in, choose "continue" if available sessions/saved logins were skipped (tell it to check list_tabs and list_logins on the sign-in tab and use submit_secret with a matching loginId). A page showing the signed-in account or protected destination completes a sign-in step even if the request, plan, or an earlier check names a password step (do not ask for a password or saved login), unless signed in to a different account than requested. Respect cancellations, refusals, security limits, or human-only steps (e.g. passkey); never suggest bypassing a refusal.',
     ...(certificateRefusedLastPage(input)
       ? [
           'A tool step shows that the browser refused the security certificate of a page. If that page did not open later, it has no sign-in field, and only the user can fix the certificate. The sign-in there and the work that needs that page are "blocked", also when the request, the plan or an earlier check names the password step: do not ask for list_logins or submit_secret for it. First look at the parts of the request that do not need that page: when one of them is not done, choose "continue" and name only that part. The plan of the agent is a record, not a part of the request: never choose "continue" to update it, to mark its steps or to report again. When each open part needs that page, choose "blocked", not "done".',
@@ -965,6 +998,11 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
     ...(files.length > 0
       ? [
           "The user already has each file in <shown-files>, also when the answer text does not mention it. Do not tell the agent to attach, send, or show it again, also not in different words. A file that the answer gives for the request is the result of that request. Judge the other parts of the request as usual.",
+        ]
+      : []),
+    ...(shownMessages.length > 0
+      ? [
+          "The user already read each <shown-message>. An explanation, a comparison, a list, or a draft in it is given to the user, also when the last answer does not contain it: do not tell the agent to give, show, or repeat it, also not in different words. A sentence there that says what the agent will do is not proof that the agent did it. Judge the other parts of the request as usual.",
         ]
       : []),
     "",

@@ -56,6 +56,8 @@ const profileFields = {
     .describe(`${AVATAR_HUES.join("/")} or null.`),
 };
 
+const providerAccountId = z.string().refine(isProviderAccountId, "Use an account id from list_models.");
+
 export const createAgentToolSchema = z
   .object({
     ...profileFields,
@@ -66,6 +68,9 @@ export const createAgentToolSchema = z
     provider: z.enum(AGENT_PROVIDERS).describe("From list_models; omit for yours.").optional(),
     model: z.string().trim().min(1).max(INPUT_LIMITS.modelName).describe("From list_models.").optional(),
     reasoningEffort: z.enum(AGENT_REASONING_EFFORTS).describe("From list_models.").optional(),
+    providerAccountId: providerAccountId
+      .describe("Account id from list_models; omit for yours with your model, else provider sign-in/pool.")
+      .optional(),
     folders: agentFoldersArgument.describe("Extra writable host folder paths (owner approves).").optional(),
   })
   .strict();
@@ -76,8 +81,6 @@ export const listModelsToolSchema = z
     query: z.string().trim().min(1).max(200).describe("Filter all models by id/name.").optional(),
   })
   .strict();
-
-const providerAccountId = z.string().refine(isProviderAccountId, "Use an account id from list_models.");
 
 const backupModelFields = {
   provider: z.string().refine(isAgentProvider, "Use a provider from list_models."),

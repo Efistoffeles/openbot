@@ -102,7 +102,7 @@ function openbotGuidance(namespace: string, tool: string): string {
     case "delete_routine":
     case "test_routine":
     case "complete_routine":
-      return "list_routines first; update matches (omit agentId for self). Name concrete tools/tabs/steps. Min 3 min (15 min folder watch). Set missedPolicy/limitPolicy only when asked. One-time: kind=once. Set endsAt on wait routines; complete_routine if met early (person turns only to extend/remove/resume).";
+      return "list_routines first; update matches (omit agentId for self). Name concrete tools/tabs/steps. Min 3 min (15 min folder watch). Set missedPolicy (off/busy) or limitPolicy only when asked. One-time: kind=once. Set endsAt on wait routines; complete_routine if met early (person turns only to extend/remove/resume).";
     case "create_webhook_routine":
     case "update_webhook_routine":
       return "Prefer webhooks over polling (person turns only; unique name). Share URL, format, and secret location (never ask/store secret). On update, list_routines first and keep unmentioned filters.";
@@ -182,7 +182,7 @@ function openbotGuidance(namespace: string, tool: string): string {
     case "list_api_keys":
     case "save_api_key":
     case "remove_api_key":
-      return "list_api_keys first; request_api_key(env var) if missing. Save pasted via save_api_key. Use KEY=\"$(cat '<path>')\" cmd. Never print/log/commit/copy; ask before .env.";
+      return "list_api_keys first; request_api_key(env var) if missing and user did not close its form. Save pasted via save_api_key. Use KEY=\"$(cat '<path>')\" cmd. Never print/log/commit/copy; ask before .env.";
     case "send_gmail_draft":
     case "save_gmail_attachments":
       return "Gmail search_threads costs 10 calls: one precise search. send_gmail_draft after create_draft (no pre-confirm).";
