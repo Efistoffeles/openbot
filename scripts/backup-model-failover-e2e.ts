@@ -232,7 +232,7 @@ const turn = (message) => {
   if (input.includes("monthly-api-limit") && model === ${JSON.stringify(PRIMARY)} && process.env.ANTHROPIC_API_KEY === "test-limit-key") {
     const reset = fs.readFileSync(${JSON.stringify(spendResetFile)}, "utf8");
     if (input.includes("monthly-api-limit-after-work")) assistant("Partial answer.");
-    result({ is_error: true, api_error_status: 400, result: "API Error: 400 You have reached your specified API usage limits. You will regain access on " + reset + "." });
+    result({ is_error: true, api_error_status: 400, result: "API Error: 400 " + (input.includes("monthly-api-limit-spend-cap") ? "Your organization hit its monthly spend limit. Regain access on " : "You have reached your specified API usage limits. You will regain access on ") + reset + "." });
     return;
   }
   if (input.includes("held-claude-turn")) {
@@ -1736,6 +1736,37 @@ try {
       await leaveLimitedKey();
     }
   });
+
+  await check(
+    "a WhatsApp message at a Claude API spend limit of the last backup holds the key until the reset",
+    async () => {
+      const { agent, key, reset } = await withLimitedKey("SpendLastBackup", false);
+      try {
+        await runCauseEffect(
+          service.updateAgent({
+            agentId: agent.id,
+            model: BACKUP,
+            providerAccountId: null,
+            backupModels: {
+              automatic: true,
+              order: [{ provider: "claude", model: PRIMARY, providerAccountId: key.id }],
+            },
+          }),
+        );
+        failing([BACKUP]);
+        assert.equal((await send(agent.id, "work")).status, "completed");
+        assert.equal(agentOf(agent.id).providerAccountId, key.id, "The agent works on its last backup, the key.");
+        const [end] = await sendWhatsApp(agent.id, "spend-last-backup", "monthly-api-limit-spend-cap");
+        assert.equal(end?.status, "failed", "The conversation learns that the request failed.");
+        const held = service.getRuntimeSnapshot().usageLimits?.find((limit) => limit.agentId === agent.id);
+        assert.equal(held?.resetsAt, reset / 1_000, "The key is held until the reset date.");
+        return { held };
+      } finally {
+        failing([]);
+        await leaveLimitedKey();
+      }
+    },
+  );
 
   await check("stopped WhatsApp work at a Claude API spend limit waits for the move to the backup", async () => {
     const { agent } = await withLimitedKey("SpendContinuer", false);

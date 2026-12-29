@@ -4950,6 +4950,7 @@ export class TurnLifecycle {
           }
         }
         const usageLimitError =
+          (errorTurnId !== null && this.#sideThreadSpendResets.has(errorTurnId)) ||
           error?.codexErrorInfo === "usageLimitExceeded" ||
           (isUsageLimitDiagnostic(message) &&
             ((source.provider !== "antigravity" &&
