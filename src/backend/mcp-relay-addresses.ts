@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { Effect } from "effect";
+import { ChunkedServerResponse } from "./chunked-server-response";
 import {
   type KeptStdioMcpRelay,
   type StdioMcpLaunch,
@@ -10,10 +11,11 @@ import {
 import { type ProviderClientOperationError, providerCall } from "./provider-client-effects";
 
 interface KeptRelay {
-  readonly settings: string;
   readonly relay: KeptStdioMcpRelay;
   idle: boolean;
 }
+
+const MOST_IDLE_RELAYS = 256;
 
 type WhileInUse = (work: Effect.Effect<boolean>) => Effect.Effect<boolean | null>;
 
@@ -25,7 +27,6 @@ export class McpRelayAddresses {
   readonly open = Effect.fn("McpRelayAddresses.open")(function* (
     this: McpRelayAddresses,
     owner: string,
-    settings: string,
     launch: StdioMcpLaunch,
     whileInUse: WhileInUse,
   ): Effect.fn.Return<StdioMcpRelay, ProviderClientOperationError> {
@@ -41,15 +42,13 @@ export class McpRelayAddresses {
     const last = this.#newest.get(owner);
     if (last?.idle) {
       last.idle = false;
-      const awake =
-        last.settings === settings &&
-        (yield* whileInUse(last.relay.wake(launch)).pipe(
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              last.idle = true;
-            }),
-          ),
-        ));
+      const awake = yield* whileInUse(last.relay.resume(launch)).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            last.idle = true;
+          }),
+        ),
+      );
       if (awake) return this.#handle(owner, last);
       yield* last.relay.close().pipe(Effect.ignore);
     }
@@ -64,7 +63,7 @@ export class McpRelayAddresses {
         this.#serving.delete(token);
       },
     });
-    const kept: KeptRelay = { settings, relay, idle: false };
+    const kept: KeptRelay = { relay, idle: false };
     this.#newest.set(owner, kept);
     return this.#handle(owner, kept);
   });
@@ -103,16 +102,25 @@ export class McpRelayAddresses {
       close: () =>
         Effect.suspend(() => {
           if (kept.idle) return Effect.void;
-          const stopped = this.#newest.get(owner) === kept ? relay.sleep() : null;
+          const stopped = this.#newest.get(owner) === kept ? relay.rest() : null;
           if (!stopped) return relay.close();
           kept.idle = true;
-          return stopped;
+          return Effect.andThen(stopped, this.#closeOldest(owner, kept));
         }),
     };
   }
 
+  #closeOldest(owner: string, kept: KeptRelay): Effect.Effect<void> {
+    this.#newest.delete(owner);
+    this.#newest.set(owner, kept);
+    const idle = [...this.#newest].filter(([, entry]) => entry.idle);
+    const oldest = idle.slice(0, Math.max(0, idle.length - MOST_IDLE_RELAYS));
+    for (const [key] of oldest) this.#newest.delete(key);
+    return Effect.forEach(oldest, ([, { relay }]) => relay.close().pipe(Effect.ignore), { discard: true });
+  }
+
   async #listen(): Promise<{ server: Server; url: string }> {
-    const server = createServer((request, response) => {
+    const server = createServer({ ServerResponse: ChunkedServerResponse }, (request, response) => {
       const listener = this.#listenerFor(request.headers.authorization);
       if (listener) listener(request, response);
       else response.writeHead(401).end();

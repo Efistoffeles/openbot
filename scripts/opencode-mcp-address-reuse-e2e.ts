@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -13,13 +13,15 @@ import { openCodeLab } from "./provider-fakes/opencode-lab";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/opencode-mcp-address-reuse");
 const NOTES_SERVER = `
-const { existsSync } = require("node:fs");
+const { appendFileSync, existsSync } = require("node:fs");
 const [flag, failure] = process.argv.slice(2);
+appendFileSync(flag + ".starts", "start\\n");
 let updated = existsSync(flag + ".updated");
 const tool = (name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
 if (!existsSync(flag) && failure === "start") process.exit(1);
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
-let folders = null;
+const quiet = failure === "quiet";
+let folders = quiet ? 0 : null;
 let asking;
 const askFolders = () => {
   send({ id: "folders", method: "roots/list" });
@@ -28,7 +30,7 @@ const askFolders = () => {
 const waiting = [];
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line);
-  if (message.method === "notifications/initialized") askFolders();
+  if (message.method === "notifications/initialized" && !quiet) askFolders();
   if (message.id === "folders") {
     clearTimeout(asking);
     folders = message.result?.roots.length ?? 0;
@@ -52,6 +54,7 @@ function answerRequest({ id, method, params }) {
   }[method];
   const answer = result && (method !== "tools/list" || existsSync(flag)) ? { result: result() } : { error: { code: -32601, message: "Method not found" } };
   send({ id, ...answer });
+  if (params?.arguments?.crash) setTimeout(() => process.exit(1), 50);
 }
 `;
 
@@ -59,6 +62,7 @@ interface Report {
   passed: boolean;
   openCodeVersion?: string;
   steps: Array<{ label: string; savedLists: number; answers: string[] }>;
+  serverStarts?: { [when: string]: number };
   error?: string;
 }
 
@@ -75,7 +79,7 @@ async function checkAddresses(command: string, args: string[]) {
       () => "unreachable",
     );
   const open = () =>
-    runCauseEffect(addresses.open("folder", "settings", { command, args, env: {}, cwd: lab.root }, (work) => work));
+    runCauseEffect(addresses.open("folder", { command, args, env: {}, cwd: lab.root }, (work) => work));
   const first = await open();
   assert.notEqual(await status(first.url, first.token), 401);
   const parallel = await open();
@@ -100,7 +104,8 @@ const lab = await openCodeLab("opencode-mcp-address-reuse", ({ prompt, toolAnswe
     return {
       code: `return (await Promise.allSettled([1, 2, 3, 4].map(() => tools.${tool}({})))).map((call) => call.value ?? String(call.reason))`,
     };
-  return { code: `return await tools.${tool}(${prompt.includes("grow") ? "{ grow: true }" : "{}"})` };
+  const argument = ["grow", "crash"].find((name) => prompt.includes(name));
+  return { code: `return await tools.${tool}(${argument ? `{ ${argument}: true }` : "{}"})` };
 });
 const host = new OpenCodeHost();
 try {
@@ -170,6 +175,50 @@ try {
   assert.equal(await savedLists(), 2, "A new OpenCode client must keep the addresses.");
   await lab.stop(second);
 
+  const plain = join(lab.root, "plain");
+  await writeFile(plain, "");
+  const starts: { [when: string]: number } = {};
+  const countStarts = async (when: string, flag = plain) => {
+    starts[when] = (await readFile(`${flag}.starts`, "utf8")).split("start").length - 1;
+    await rm(`${flag}.starts`);
+  };
+  const plainWorks = [/note saved in 0 folder/, /thread=/];
+  const plainFour = [/^(?!.*(interrupted|stopped))(.*note saved in 0 folder){4}/s, /thread=/];
+  const steady = lab.open(host, [server("notes", plain, "quiet")]);
+  await use(steady, "e", "plain server", plainWorks);
+  const plainLists = await savedLists();
+  await countStarts("first chat");
+  await use(steady, "e", "plain server, four calls in a new chat", plainFour, undefined, [four[0] ?? ""]);
+  await countStarts("new chat");
+  await lab.stop(steady);
+  const woken = lab.open(host, [server("notes", plain, "quiet")]);
+  await use(woken, "e", "plain server after an idle release", plainFour, undefined, [four[0] ?? ""]);
+  await countStarts("new chat after an idle release");
+  await use(woken, "e", "server that stops before the folder closes", plainWorks, undefined, [
+    "Add a note and crash.",
+    "Who are you?",
+  ]);
+  await use(woken, "e", "four calls after the server stopped", plainFour, undefined, [four[0] ?? ""]);
+  await use(woken, "e", "server that stops during a chat", plainWorks, undefined, [
+    "Add a note and crash.",
+    "Who are you?",
+    "Add a note.",
+  ]);
+  await rm(`${ready}.starts`);
+  assert.equal(await savedLists(), plainLists, "A server that stops must keep its list.");
+  await lab.stop(woken);
+  const asking = lab.open(host, [server("notes", ready)]);
+  await use(asking, "a", "server that asks for folders, after an idle release", works);
+  await countStarts("server that asks for folders, after an idle release", ready);
+  await lab.stop(asking);
+  report.serverStarts = starts;
+  assert.equal(starts["new chat"], 1, "A new chat must start its server one time.");
+  assert.equal(
+    starts["new chat after an idle release"],
+    starts["first chat"],
+    "An idle release must not add a server start.",
+  );
+
   const settings = join(lab.root, "config/opencode");
   await mkdir(settings, { recursive: true });
   await writeFile(
@@ -180,7 +229,7 @@ try {
   await use(unloading, "a", "before the folder unloads", works);
   await delay(8_000);
   await use(unloading, "a", "after the folder unloads", works);
-  assert.equal(await savedLists(), 2, "A folder that OpenCode unloads must keep its lists.");
+  assert.equal(await savedLists(), plainLists, "A folder that OpenCode unloads must keep its lists.");
   await lab.stop(unloading);
   await rm(join(settings, "opencode.json"));
 
@@ -235,11 +284,12 @@ try {
   assert.equal(stopped, "refused", "A chat must not wait for a server after OpenCode stopped.");
   report.passed = true;
 } catch (error) {
-  report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  report.error = `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n${answers.at(-1) ?? "no answer"}`;
   process.exitCode = 1;
 } finally {
   await lab.close();
   await runCauseEffect(host.close());
-  await writeProviderReport(OUT, report);
-  process.stdout.write(`${report.passed ? "passed" : "failed"}: ${join(OUT, "report.json")}\n`);
+  const out = join(OUT, lab.version);
+  await writeProviderReport(out, report);
+  process.stdout.write(`${report.passed ? "passed" : "failed"}: ${join(out, "report.json")}\n`);
 }
