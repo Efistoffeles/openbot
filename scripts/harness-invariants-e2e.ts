@@ -728,7 +728,7 @@ const CASES: readonly CheckCase[] = [
     },
   },
   {
-    name: "finishCheckPrompt summarizes compacted browser snapshots where loading is omitted when false",
+    name: "finishCheckPrompt summarizes compacted browser snapshots",
     run: () => {
       const snapshot = deliverSnapshot(
         browserSnapshot({
@@ -744,7 +744,7 @@ const CASES: readonly CheckCase[] = [
         1,
         () => true,
       );
-      assert.equal("loading" in snapshot.payload, false);
+      assert.equal(snapshot.payload.loading, false);
 
       const prompt = finishCheckPrompt({
         request: ["Check the receipt total."],
@@ -827,7 +827,7 @@ const CASES: readonly CheckCase[] = [
     },
   },
   {
-    name: "deliverSnapshot omits main-frame annotations, strips default-false states, drops empty top-level keys, keeps viewport, and enforces 32 KB ceiling",
+    name: "deliverSnapshot omits main-frame annotations, strips default-false states, preserves top-level fields, keeps viewport, and enforces 32 KB ceiling",
     run: () => {
       const compact = requireFullSnapshot(
         deliverSnapshot(
@@ -863,11 +863,11 @@ const CASES: readonly CheckCase[] = [
         deviceScaleFactor: 2,
         preset: "desktop",
       });
-      assert.equal("loading" in compact, false);
-      assert.equal("truncated" in compact, false);
-      assert.equal("focus" in compact, false);
-      assert.equal("diagnostics" in compact, false);
-      assert.equal("actions" in compact, false);
+      assert.equal(compact.loading, false);
+      assert.equal(compact.truncated, false);
+      assert.equal(compact.focus, null);
+      assert.deepEqual(compact.diagnostics, []);
+      assert.deepEqual(compact.actions, []);
 
       const [mainLine, subframeLine] = compact.elements;
       assert.ok(mainLine !== undefined);

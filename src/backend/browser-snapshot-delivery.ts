@@ -52,16 +52,7 @@ interface SnapshotDiff {
   textChanges?: TextChange[];
 }
 
-type CompactSnapshotBase = Omit<
-  BrowserSnapshot,
-  "elements" | "loading" | "truncated" | "focus" | "diagnostics" | "actions"
-> & {
-  loading?: true;
-  truncated?: true;
-  focus?: NonNullable<BrowserSnapshot["focus"]>;
-  diagnostics?: BrowserSnapshot["diagnostics"];
-  actions?: BrowserSnapshot["actions"];
-};
+type CompactSnapshotBase = Omit<BrowserSnapshot, "elements">;
 
 export type FullSnapshotPayload = CompactSnapshotBase & { elements: string[] };
 type DiffSnapshotPayload = Omit<CompactSnapshotBase, "text"> & { text?: string; diff: SnapshotDiff };
@@ -165,26 +156,13 @@ function compactSnapshotBase(
     actions?: BrowserSnapshot["actions"];
   },
 ): CompactSnapshotBase {
-  const {
-    elements: _elements,
-    loading,
-    truncated: rawTruncated,
-    focus,
-    diagnostics: rawDiagnostics,
-    actions: rawActions,
-    ...rest
-  } = snapshot;
-  const truncated = overrides?.truncated ?? rawTruncated;
-  const diagnostics = overrides?.diagnostics ?? rawDiagnostics;
-  const actions = overrides?.actions ?? rawActions;
+  const { elements: _elements, ...rest } = snapshot;
   return {
     ...rest,
     ...(overrides?.text !== undefined ? { text: overrides.text } : {}),
-    ...(loading ? { loading: true as const } : {}),
-    ...(truncated ? { truncated: true as const } : {}),
-    ...(focus !== null ? { focus } : {}),
-    ...(diagnostics.length > 0 ? { diagnostics } : {}),
-    ...(actions.length > 0 ? { actions } : {}),
+    ...(overrides?.truncated !== undefined ? { truncated: overrides.truncated } : {}),
+    ...(overrides?.diagnostics !== undefined ? { diagnostics: overrides.diagnostics } : {}),
+    ...(overrides?.actions !== undefined ? { actions: overrides.actions } : {}),
   };
 }
 

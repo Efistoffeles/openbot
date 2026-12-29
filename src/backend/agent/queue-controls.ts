@@ -415,9 +415,7 @@ export class QueueControls {
               personInMcpTask: personWritesInMcpTask(this.#mailbox, context.delivery),
               spoken: this.#hooks.spoken(input.deliveryId),
               fromChrome: this.#hooks.fromChrome(input.deliveryId),
-              appChrome: turnHasUserMessage
-                ? false
-                : this.#hooks.appChrome(agent.id, publicThreadId, [...turnDeliveries, context]),
+              appChrome: this.#hooks.appChrome(agent.id, publicThreadId, [...turnDeliveries, context]),
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(agent.provider),
               provider: agent.provider,
               sender: this.#mailbox.senderMember(context.delivery.messageId),
