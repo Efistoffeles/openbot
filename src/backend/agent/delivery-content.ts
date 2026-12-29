@@ -212,6 +212,37 @@ export interface EndedRoutineRun {
   answer: string | null;
 }
 
+export interface AnsweredWorkflowStep {
+  workflowName: string;
+  task: string;
+  files: readonly { name: string; path: string }[];
+  askedInTurnId: string | null;
+}
+
+const ANSWERED_STEP_WORK_LIMIT = 8000;
+
+function answeredWorkflowStepNote(
+  { workflowName, task, files, askedInTurnId }: AnsweredWorkflowStep,
+  messages: readonly ConversationMessage[],
+  agentNames: ReadonlyMap<string, string>,
+): string {
+  const work = messages
+    .filter(({ author, turnId }) => author === "assistant" && askedInTurnId !== null && turnId === askedInTurnId)
+    .map((message) => renderHandoffMessage(message, agentNames))
+    .join("\n\n");
+  return [
+    `A step of the workflow ${JSON.stringify(workflowName)} waited for the user, and the message below is the user's answer to your card. Continue that step now, and do not ask the same question again.`,
+    "--- task of the step ---",
+    task,
+    ...(files.length > 0 ? ["--- files of the step ---", ...files.map(({ name, path }) => `- ${name}: ${path}`)] : []),
+    ...(work
+      ? ["--- your work in this step before the answer ---", redactSecrets(work).slice(-ANSWERED_STEP_WORK_LIMIT)]
+      : []),
+    "--- end of the step ---",
+    "Your final answer in this turn is the result of the step, and later steps read it: write the full result.",
+  ].join("\n\n");
+}
+
 export interface DeliveryPromptSources {
   agentNames: ReadonlyMap<string, string>;
   snapshot: ConversationSnapshot;
@@ -241,6 +272,7 @@ export interface DeliveryPromptSources {
   sender?: ConversationMessageSender | undefined;
   senderRole?: TeamRole | null;
   closedQuestions?: readonly string[];
+  answeredWorkflowStep?: AnsweredWorkflowStep | null;
   chatGuidance?: ChatGuidance | undefined;
   steerFramedAsUser?: boolean;
   steersQuietTurn?: boolean;
@@ -446,6 +478,13 @@ const WAIT_QUIET_LINE = `When nothing in this event is for the user, such as an 
 const CLOSED_WAIT_LINE = `The wait closed before this message. Do nothing more for it: call the ${ROUTINE_NO_UPDATE_TOOL} tool and write no text.`;
 const OWED_ANSWER_LINE = `You closed a wait of this message in an earlier turn that stopped before its end, so the request still needs your answer. Do not call the ${ROUTINE_NO_UPDATE_TOOL} tool: write the full result for the user.`;
 const COLLABORATOR_SEPARATOR = "--- collaborator message ---";
+const ROUTINE_WORKS_ALONE_LINES = [
+  "You work alone in this run: nobody watches it and nobody answers you. Do all of the task in this turn and finish it yourself. Do not ask the user anything: show no question, choice, form or confirm card, and put no question or open decision in your answer. Do not stop after a step to report progress or to ask whether to continue.",
+  `When something is unclear or a preference is missing, look for it first. Then choose one option yourself, finish the work with it, and say in one line of your result what you chose; do not leave the choice open or give the user a list to choose from. When a fact is missing, do not invent it: finish the work with a clear placeholder. Missing details and preferences are not a failure: do not call the ${ROUTINE_REPORT_FAILURE_TOOL} tool for them.`,
+  "Working alone is not an approval. When a part needs an approval that the task and your instructions do not give, do not do that part and do not ask for it: finish the rest.",
+  "Start your result with the finished work. When something is left for the user, name it in one short line at the end.",
+  "The only exception: when the task itself tells you to ask the user or to get an approval, ask for that with one card.",
+];
 const ROUTINE_TASK_START = "--- routine task ---";
 const ROUTINE_TASK_END = "--- end of routine task ---";
 const ATTACHED_FILES_HEADER = "\n\nAttached local files:\n";
@@ -1085,6 +1124,7 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
       `When the task asks for a routine change that this run cannot make, do not stop: do the rest, call ${ROUTINE_REPORT_FAILURE_TOOL}, and tell the user.${canPause ? " If you paused this routine in this run, do not call that tool." : ""}`,
       `Perform the task below now in one turn (no mid-run replies). Put the full report/reminder in your final answer after your last tool call (send_message is for agents). A request to a teammate is not a failure: finish other work and end; Do not call the ${ROUTINE_REPORT_FAILURE_TOOL} tool only because a reply has not come yet.`,
       ...(sources.skippedRoutineRuns ? [skippedRoutineRunsNote(sources.skippedRoutineRuns)] : []),
+      ...ROUTINE_WORKS_ALONE_LINES,
       testRun
         ? "Manual Test run: report the action and result even if nothing changed."
         : sources.workflowStepFeedsWork
@@ -1227,6 +1267,8 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
     text = `${MEET_LINK_NOTE}${CURRENT_MESSAGE_SEPARATOR}${text}`;
   if (delivery.sender.kind === "user" && sources.sharedComputers?.length)
     text = `${userComputerTurnNote(sources.sharedComputers)}\n\n${text}`;
+  if (sources.answeredWorkflowStep)
+    text = `${answeredWorkflowStepNote(sources.answeredWorkflowStep, snapshot.messages, agentNames)}${CURRENT_MESSAGE_SEPARATOR}${text}`;
   if (sources.closedQuestions?.length) text = `${closedQuestionsNote(sources.closedQuestions)}\n\n${text}`;
   if (delivery.sender.kind === "user" && sources.openThreads?.length)
     text = `${openThreadsNote(sources.openThreads)}\n\n${text}`;
@@ -1435,7 +1477,7 @@ export function routineRunContinuationPrompt(
     gap,
     "Open steps in your plan:",
     ...planStepLines(steps),
-    "Do this work now, and continue until the run is done. Nobody answers you during this run. Do not repeat finished work. Before you send, post or change something, check if you already did it in this run; if you cannot tell, do not do it again and say so in the report. Mark each step done when you finish it. This note does not approve a risky action.",
+    "Do this work now, and continue until the run is done. You work alone in this run: decide yourself, and do not ask the user anything that the task does not tell you to ask. Do not repeat finished work. Before you send, post or change something, check if you already did it in this run; if you cannot tell, do not do it again and say so in the report. Mark each step done when you finish it. This note does not approve a risky action.",
     "Your last answer was not reported to the user. End with the complete report of the run, with the results from before this note.",
     CONTINUATION_STOP_RULE,
     USER_LANGUAGE_LINE,

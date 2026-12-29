@@ -202,7 +202,12 @@ import {
   safeStorageCipher,
 } from "./account-service-access";
 import { AcpRegistry } from "./acp-registry";
-import { AGENT_ACCESS_FILE, AgentAccessStore, otherMembersAgentIds } from "./agent-access-store";
+import {
+  AGENT_ACCESS_FILE,
+  AgentAccessStore,
+  otherMembersAgentIds,
+  removeDeletedAgentAccess,
+} from "./agent-access-store";
 import { type AgentAdminSettingsService, createAgentAdminSettings } from "./agent-admin-settings";
 import { AgentAvatarPngRenderer } from "./agent-avatar-png";
 import {
@@ -3469,8 +3474,10 @@ export async function createApplicationServices({
     deleteWithRevokedApproval: (agentId, remove) =>
       Effect.suspend(() => {
         const workflowIds = workflowStore.workflowsOfAgent(agentId);
+        const serverId = teamStore.getIdentity()?.serverId;
         return approvalAutomation.deleteAgent(agentId, remove).pipe(
           toAgentRemovalFailed,
+          Effect.tap(() => removeDeletedAgentAccess(agentAccess, mcpAccessStore, serverId, agentId)),
           Effect.tap(() =>
             Effect.sync(() => {
               for (const workflowId of workflowIds) service.notifyWorkflowsChanged(workflowId);
@@ -3806,6 +3813,7 @@ export async function createApplicationServices({
       attachmentFile: (attachmentId) => mailbox.resolveAttachment(attachmentId),
       stopDelivery: (agentId, deliveryId) => service.stopHandoff(agentId, deliveryId),
       agentStepEnded: (stepId) => service.closeWorkflowStepQuestions(stepId),
+      agentStepCard: (stepId) => service.workflowStepCard(stepId),
       generateText: (request) =>
         service.generateWorkflowText(request).pipe(Effect.mapError(workflowFailure("error.workflow.modelFailed"))),
       chooseTextModel: (request) =>
@@ -4122,18 +4130,18 @@ export async function createApplicationServices({
       void Effect.runPromise(computerUseReads.close());
     }
   });
+  const computerUsePermissionChecks = new Set<Fiber.Fiber<void>>();
+  const recheckComputerUsePermissions = () => {
+    if (!service.listAgents().some(agentComputerUseEnabled)) return;
+    const check = Effect.runFork(cuaDriver.recheckMissingPermissions());
+    computerUsePermissionChecks.add(check);
+    check.addObserver(() => computerUsePermissionChecks.delete(check));
+  };
   if (process.platform === "darwin") {
-    const focusChecks = new Set<Fiber.Fiber<void>>();
-    const recheckComputerUseOnFocus = () => {
-      if (!service.listAgents().some(agentComputerUseEnabled)) return;
-      const check = Effect.runFork(cuaDriver.recheckMissingPermissions());
-      focusChecks.add(check);
-      check.addObserver(() => focusChecks.delete(check));
-    };
-    app.on("browser-window-focus", recheckComputerUseOnFocus);
+    app.on("browser-window-focus", recheckComputerUsePermissions);
     teardown.push(TEARDOWN_ORDER.computerUsePermissionHelp, "the Computer Use permission check on focus", async () => {
-      app.removeListener("browser-window-focus", recheckComputerUseOnFocus);
-      await Effect.runPromise(Fiber.interruptAll(focusChecks));
+      app.removeListener("browser-window-focus", recheckComputerUsePermissions);
+      await Effect.runPromise(Fiber.interruptAll(computerUsePermissionChecks));
     });
   }
   const computerUseWarmUp = Effect.runFork(
@@ -5944,9 +5952,12 @@ export async function createApplicationServices({
         });
   if (localServers) {
     localServersForTeam = localServers;
-    teardown.push(TEARDOWN_ORDER.localServers, "the servers on this computer", () =>
-      Effect.runPromise(localServers.stop()),
-    );
+    const recheckComputerUseOnServers = () => localServers.recheckComputerUse();
+    if (process.platform === "darwin") app.on("browser-window-focus", recheckComputerUseOnServers);
+    teardown.push(TEARDOWN_ORDER.localServers, "the servers on this computer", () => {
+      app.removeListener("browser-window-focus", recheckComputerUseOnServers);
+      return Effect.runPromise(localServers.stop());
+    });
     centralAuth.on("changed", () => {
       Effect.runFork(localServers.accountChanged());
     });
@@ -5991,6 +6002,7 @@ export async function createApplicationServices({
         marketplace: localServerMarketplace,
         keys: localKeys,
         setTelemetryOff: (off) => telemetry.set(off),
+        recheckComputerUse: recheckComputerUsePermissions,
         readCommands: (onLine) => {
           if (localServerControl) createInterface({ input: localServerControl }).on("line", onLine);
         },
