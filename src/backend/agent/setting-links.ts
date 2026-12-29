@@ -538,11 +538,14 @@ function isUsagePageQuery(query: readonly string[]): boolean {
   return query.some((term) => USAGE_METRICS.includes(term)) && query.every((term) => USAGE_WORDS.includes(term));
 }
 
-function asksAboutAnalytics(query: readonly string[]): boolean {
+function asksAboutDataPrivacy(query: readonly string[]): boolean {
   return (
-    query.some((term) => hits(term, ["analytics", "telemetry", "tracking", "privacy"])) ||
-    (query.includes("data") && query.includes("sharing"))
+    query.some((term) => hits(term, ["telemetry", "privacy"])) || (query.includes("data") && query.includes("sharing"))
   );
+}
+
+function asksAboutAnalytics(query: readonly string[]): boolean {
+  return asksAboutDataPrivacy(query) || query.some((term) => hits(term, ["analytics", "tracking"]));
 }
 
 const SETTING_LINK_RESULTS = 5;
@@ -768,7 +771,7 @@ const SERVER_PLACES: readonly ServerPlaceEntry[] = [
       "Desktop app and web client: in the narrow bar on the left, select More > Usage, or select Usage directly if pinned. Phone app: open the server sidebar and select Usage. If hidden, use Edit sidebar to pin Usage.",
     about: "Shows token counts and estimated costs for the selected server, with a breakdown by agent.",
     words: USAGE_WORDS.join(" "),
-    matchesQuery: (query) => isUsagePageQuery(query) || (query.includes("usage") && !asksAboutAnalytics(query)),
+    matchesQuery: (query) => isUsagePageQuery(query) || (query.includes("usage") && !asksAboutDataPrivacy(query)),
     shownBesideOthers: true,
   },
   {

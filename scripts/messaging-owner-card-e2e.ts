@@ -645,8 +645,9 @@ try {
   );
   const analyticsQueries = ["link analytics to my account", "privacy usage data sharing"];
   const usageQueries = ["usage by agent", "usage tokens cost", "usage", "tokens", "cost"];
+  const trackedUsageQueries = ["track token usage", "usage tracking", "usage analytics by agent"];
   const keptQueries = ["credits", "api token", "usage limit", "claude usage"];
-  const lookups = [...analyticsQueries, ...usageQueries, ...keptQueries, "general.analytics"];
+  const lookups = [...analyticsQueries, ...usageQueries, ...trackedUsageQueries, ...keptQueries, "general.analytics"];
   const lookupStart = toolLogs().length;
   const callsForLookup = lookups.map((setting) => `<<ARGS${JSON.stringify({ __tool: "show_setting", setting })}ARGS>>`);
   await runCauseEffect(
@@ -667,6 +668,8 @@ try {
         ["agent.compaction-size"],
         query,
       );
+    } else if (trackedUsageQueries.includes(query)) {
+      assert.equal(answer.serverPlaces?.[0]?.title, "Usage", query);
     } else if (query === "credits") {
       assert.equal(answer.matches[0]?.id, "credits.explainer");
     } else if (query === "api token") {
