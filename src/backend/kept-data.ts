@@ -24,6 +24,7 @@ export class KeptData {
   readonly #folder: string;
   readonly #files: readonly string[];
   readonly #notRestored = new Set<string>();
+  readonly #reported = new Set<string>();
   #timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(dataPath: string, files: readonly string[]) {
@@ -32,10 +33,10 @@ export class KeptData {
     this.#files = files;
   }
 
-  restore(): string[] {
-    const restored = this.#restoreDatabase() ? [DATABASE] : [];
+  restore(databaseDamaged = false): string[] {
+    const restored = this.#restoreDatabase(databaseDamaged) ? [DATABASE] : [];
     for (const name of this.#files) if (this.#restoreFile(name)) restored.push(name);
-    if (restored.length > 0) logger.warn(`Restored missing data files: ${restored.join(", ")}.`);
+    if (restored.length > 0) logger.warn(`Restored missing or damaged data files: ${restored.join(", ")}.`);
     return restored;
   }
 
@@ -48,15 +49,22 @@ export class KeptData {
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
-    this.keep();
+    this.keep(true);
   }
 
-  keep(): void {
+  keep(databaseClosed = false): void {
+    if (!this.#attempt(DATABASE, () => this.#keepDatabase(databaseClosed))) return;
+    for (const name of this.#files) this.#attempt(name, () => this.#keepFile(name));
+  }
+
+  #attempt(name: string, work: () => boolean): boolean {
     try {
-      if (!this.#keepDatabase()) return;
-      for (const name of this.#files) this.#keepFile(name);
+      return work();
     } catch (error) {
-      logger.warn("Could not keep a second name for the data files.", toLogValue(error));
+      if (!this.#reported.has(name))
+        logger.warn(`Could not keep a second name for ${name}. Later failures are not logged.`, toLogValue(error));
+      this.#reported.add(name);
+      return false;
     }
   }
 
@@ -70,11 +78,18 @@ export class KeptData {
 
   #restoreFile(name: string): boolean {
     try {
-      if (identity(this.#source(name)) || !identity(this.#kept(name))) return false;
+      const source = identity(this.#source(name));
+      const kept = identity(this.#kept(name));
+      if (!kept || source?.id === kept.id || (source && holdsJson(this.#source(name)))) return false;
+      if (this.#storeSetAside(name, kept)) {
+        rmSync(this.#kept(name));
+        return false;
+      }
       if (!holdsJson(this.#kept(name))) {
         this.#setAsideFile(name);
         return false;
       }
+      if (source) this.#setAside(this.#source(name), `unused-${this.#stamp()}-${name}`);
       linkSync(this.#kept(name), this.#source(name));
       return true;
     } catch (error) {
@@ -84,14 +99,25 @@ export class KeptData {
     }
   }
 
-  #restoreDatabase(): boolean {
+  #storeSetAside(name: string, kept: FileIdentity): boolean {
+    return readdirSync(this.#dataPath).some(
+      (entry) => entry.startsWith(`${name}.corrupt-`) && identity(this.#source(entry))?.id === kept.id,
+    );
+  }
+
+  #restoreDatabase(databaseDamaged: boolean): boolean {
     const database = this.#source(DATABASE);
     const wal = this.#source(WAL);
     const kept = identity(this.#kept(DATABASE));
     const current = identity(database);
     if (!kept) return false;
     if (current && (current.id === kept.id || holdsWorkspace(database))) {
-      if (current.id === kept.id && !identity(wal)) rmSync(this.#kept(WAL), { force: true });
+      if (current.id === kept.id) this.#restoreWal(current);
+      return false;
+    }
+    if (!current && databaseDamaged) {
+      this.#setAsideDatabase();
+      logger.warn("The database was damaged and is gone now, so its second name is not used.");
       return false;
     }
     const keptWal = identity(this.#kept(WAL));
@@ -107,7 +133,20 @@ export class KeptData {
     return true;
   }
 
-  #keepDatabase(): boolean {
+  #restoreWal(database: FileIdentity): void {
+    const wal = identity(this.#source(WAL));
+    const kept = identity(this.#kept(WAL));
+    if (!kept || wal?.id === kept.id) return;
+    if (wal || kept.modified < database.modified) {
+      this.#setAside(this.#kept(WAL), `earlier-${this.#stamp()}.db-wal`);
+      return;
+    }
+    rmSync(this.#source(`${DATABASE}-shm`), { force: true });
+    linkSync(this.#kept(WAL), this.#source(WAL));
+    logger.warn(`Restored the missing ${WAL}.`);
+  }
+
+  #keepDatabase(databaseClosed: boolean): boolean {
     const current = identity(this.#source(DATABASE));
     if (!current) return false;
     const kept = identity(this.#kept(DATABASE));
@@ -116,8 +155,8 @@ export class KeptData {
       this.#retire(kept, current);
     }
     if (kept?.id !== current.id) this.#link(DATABASE);
-    if (identity(this.#source(WAL))) this.#keepFile(WAL);
-    else rmSync(this.#kept(WAL), { force: true });
+    if (databaseClosed) rmSync(this.#kept(WAL), { force: true });
+    if (identity(this.#source(WAL)) && !identity(this.#kept(WAL))) this.#link(WAL);
     return true;
   }
 
@@ -127,19 +166,25 @@ export class KeptData {
       rmSync(this.#kept(DATABASE), { force: true });
       return;
     }
-    const stamp = this.#stamp();
-    if (keptWal) this.#setAside(this.#kept(WAL), `earlier-${stamp}.db-wal`);
-    this.#setAside(this.#kept(DATABASE), `earlier-${stamp}.db`);
-    logger.warn(`Another file replaced the database. The earlier one is earlier-${stamp}.db in ${KEPT_DATA_FOLDER}.`);
+    const earlier = this.#setAsideDatabase();
+    logger.warn(`Another file replaced the database. The earlier one is ${earlier} in ${KEPT_DATA_FOLDER}.`);
   }
 
-  #keepFile(name: string): void {
+  #setAsideDatabase(): string {
+    const name = `earlier-${this.#stamp()}.db`;
+    if (identity(this.#kept(WAL))) this.#setAside(this.#kept(WAL), `${name}-wal`);
+    this.#setAside(this.#kept(DATABASE), name);
+    return name;
+  }
+
+  #keepFile(name: string): boolean {
     const current = identity(this.#source(name));
-    if (!current || identity(this.#kept(name))?.id === current.id) return;
+    if (!current || identity(this.#kept(name))?.id === current.id || !holdsJson(this.#source(name))) return false;
     if (this.#notRestored.has(name)) this.#setAsideFile(name);
     else rmSync(this.#kept(name), { force: true });
     this.#notRestored.delete(name);
     this.#link(name);
+    return true;
   }
 
   #link(name: string): void {

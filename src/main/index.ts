@@ -2007,6 +2007,7 @@ if (!hasSingleInstanceLock) {
         localServerControl,
         systemTimezone,
         previousUncleanExit,
+        databaseWasDamaged: startAttempts?.summary().damagedDatabase ?? false,
         installedAutomatically: automaticUpdateStart?.installed ?? false,
         closedPeriod,
         macHapticFeedback,

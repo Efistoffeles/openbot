@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -12,6 +13,7 @@ import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
 import { readSetupState, startupDatabaseState, writeSetupState } from "../src/main/setup-store";
 
+if (process.argv[2] === "crash" && process.argv[3]) await crashWithoutWal(process.argv[3]);
 const output = resolve(import.meta.dirname, "../.openbot-build/profile-restart-e2e");
 await mkdir(output, { recursive: true });
 const root = await mkdtemp(join(output, "run-"));
@@ -41,15 +43,35 @@ async function boot<T>(
 const checks: string[] = [];
 const DATABASE_FILES = ["openbot.db", "openbot.db-wal", "openbot.db-shm"];
 const SERVER_FILE = "openbot-team-server-v2.json";
+const LAYOUT_FILE = "openbot-sidebar-layout-v1.json";
 const SERVER_TEXT = JSON.stringify({ serverId: "server-1" });
 
 async function removeDatabase(path: string) {
   for (const name of DATABASE_FILES) await rm(join(path, name), { force: true });
 }
 
-async function keptRun(path: string, name: string, duringRun: () => Promise<void> = async () => {}) {
-  const kept = new KeptData(path, [SERVER_FILE]);
-  const restored = kept.restore();
+async function crashWithoutWal(path: string) {
+  const kept = new KeptData(path, []);
+  kept.restore();
+  const database = new OpenBotDatabase(path);
+  const store = new AgentStore(path, `${path}-home`, database);
+  await runCauseEffect(store.initialize());
+  kept.start();
+  await runCauseEffect(store.createAgent({ name: "crash", description: "", avatarSeed: "crash", avatarHue: null }));
+  await rm(join(path, "openbot.db-wal"));
+  kept.keep();
+  process.kill(process.pid, "SIGKILL");
+  await new Promise(() => {});
+}
+
+async function keptRun(
+  path: string,
+  name: string,
+  duringRun: () => Promise<void> = async () => {},
+  databaseDamaged = false,
+) {
+  const kept = new KeptData(path, [SERVER_FILE, LAYOUT_FILE]);
+  const restored = kept.restore(databaseDamaged);
   const database = new OpenBotDatabase(path);
   const store = new AgentStore(path, `${path}-home`, database);
   await runCauseEffect(store.initialize());
@@ -150,6 +172,36 @@ async function keepsLostFiles() {
   assert.deepEqual(texts.sort(), ["{", `\uFEFF${SERVER_TEXT}`].sort());
   assert.equal(await readFile(keptServerFile, "utf8"), "{}");
   checks.push("Keep a workspace file that was damaged or could not be restored after a new one takes its name");
+
+  const agentsBeforeCrash = (await keptRun(path, "fifteen")).agentsAtStart + 1;
+  const crash = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, "crash", path]);
+  assert.equal(crash.signal, "SIGKILL", crash.stderr.toString());
+  assert.equal((await readdir(path)).includes("openbot.db-wal"), false);
+  assert.equal((await keptRun(path, "sixteen")).agentsAtStart, agentsBeforeCrash + 1);
+  checks.push("Keep the last changes when only the WAL is removed before a crash");
+
+  const layoutFile = join(path, LAYOUT_FILE);
+  await rm(keptServerFile);
+  await mkdir(keptServerFile);
+  await writeFile(layoutFile, '{"folders":1}');
+  await keptRun(path, "seventeen");
+  assert.equal(await readFile(join(path, KEPT_DATA_FOLDER, LAYOUT_FILE), "utf8"), '{"folders":1}');
+  checks.push("Keep the other workspace files when one of them cannot be kept");
+
+  await rm(layoutFile);
+  await writeFile(layoutFile, Buffer.alloc(16));
+  assert.deepEqual((await keptRun(path, "eighteen")).restored, [LAYOUT_FILE]);
+  assert.equal(await readFile(layoutFile, "utf8"), '{"folders":1}');
+  checks.push("Put the last good workspace file back over a zero-filled one");
+
+  await rename(layoutFile, `${layoutFile}.corrupt-1`);
+  assert.deepEqual((await keptRun(path, "nineteen")).restored, []);
+  assert.deepEqual((await keptRun(path, "twenty")).restored, []);
+  checks.push("Do not bring back a workspace file that its store set aside");
+
+  await rename(join(path, "openbot.db"), join(root, "moved-damaged.db"));
+  assert.deepEqual(await keptRun(path, "twenty-one", undefined, true), { restored: [], agentsAtStart: 0 });
+  checks.push("Do not bring back a damaged database that the user moved away");
 
   const last = new DatabaseSync(join(path, "openbot.db"));
   assert.equal(last.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");

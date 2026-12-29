@@ -296,9 +296,15 @@ Do not post a sign-in link, code or access token in the issue.
 
 OpenBot keeps a second name for its data file and for its small workspace files in the `kept-data`
 folder of the data folder. When a file is missing at a start, OpenBot restores it from there, and
-`logs/main/main.log` has a `Restored missing data files:` line with the file names. This does not
-help when the whole data folder is gone, or when the disk format has no hard links (such as exFAT).
-OpenBot then asks before it starts empty, if agent folders of an earlier use are on the computer.
+`logs/main/main.log` has a `Restored missing or damaged data files:` line with the file names. This
+does not help when the whole data folder is gone, or when the disk format has no hard links (such as
+exFAT). The desktop app then asks before it starts empty, if agent folders of an earlier use are on
+the computer. A server, and an app with its own `--user-data-dir`, writes a line to the log and
+starts empty.
+
+When you put another `openbot.db` in the data folder, OpenBot uses it and keeps the earlier one as
+`kept-data/earlier-<time>.db`. OpenBot does not delete the `earlier-` and `unused-` files. They hold
+your old chats and can be large. Delete them when you do not need them.
 
 1. Check that you opened the same computer account and the same OpenBot server as before.
    If you used a joined server, select that server in the server list.

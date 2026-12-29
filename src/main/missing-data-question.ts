@@ -1,6 +1,8 @@
 import type { AppTranslate } from "@openbot/i18n";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { dialog, shell } from "electron";
 
+const logger = createOpenBotLogger("missing-data");
 const GUIDE_URL =
   "https://github.com/openbot-hub/openbot/blob/main/docs/TROUBLESHOOTING.md#openbot-shows-setup-again-or-your-agents-are-missing";
 
@@ -29,6 +31,8 @@ export async function askToStartWithoutData(translate: AppTranslate): Promise<vo
     });
     if (response === 0) return;
     if (response !== 1) throw new MissingDataQuit("The user quit because the data file is missing.");
-    await shell.openExternal(GUIDE_URL);
+    await shell
+      .openExternal(GUIDE_URL)
+      .catch((error: unknown) => logger.warn("Could not open the guide.", toLogValue(error)));
   }
 }
