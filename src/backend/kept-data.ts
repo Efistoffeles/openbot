@@ -10,7 +10,7 @@ const logger = createOpenBotLogger("kept-data");
 export const KEPT_DATA_FOLDER = "kept-data";
 const DATABASE = "openbot.db";
 const WAL = `${DATABASE}-wal`;
-const REFRESH_MS = 5 * 60_000;
+const REFRESH_MS = 60_000;
 
 interface FileIdentity {
   id: string;
@@ -85,7 +85,8 @@ export class KeptData {
     const keptWal = identity(this.#kept(WAL));
     const currentWal = identity(wal);
     const stamp = this.#stamp();
-    if (current) this.#setAside(database, `unused-${stamp}.db`);
+    if (current?.size === 0n) rmSync(database);
+    else if (current) this.#setAside(database, `unused-${stamp}.db`);
     if (currentWal && currentWal.id !== keptWal?.id && (current || keptWal))
       this.#setAside(wal, `unused-${stamp}.db-wal`);
     rmSync(this.#source(`${DATABASE}-shm`), { force: true });
