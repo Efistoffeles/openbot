@@ -53,7 +53,7 @@ const MAX_FRAMES_IN_FLIGHT = 4;
 const SLOW_VIEW_WINDOW_BYTES = 512 * 1024;
 const SLOW_FRAME_ACK_MS = 100;
 const FAST_FRAME_ACK_MS = 50;
-const FRAME_DELAY_GROWTH_MS = 33;
+const QUEUED_FRAME_DELAY_RATIO = 1.5;
 const RETRY_FULL_WINDOW_MS = 5_000;
 const HELD_FRAME_DEADLINE_MS = 1_000;
 const MAX_UNACKNOWLEDGED_FRAMES = 120;
@@ -65,6 +65,7 @@ interface SentFrame {
   width: number;
   height: number;
   sentAt: number;
+  sentAlone: boolean;
   bytes: number;
 }
 
@@ -189,7 +190,7 @@ interface ManagedViewSession {
   stopView: (() => Effect.Effect<void>) | null;
   lastFrame: BrowserScreencastFrame | null;
   frameSizes: Map<number, SentFrame>;
-  lastAckDelayMs: number | null;
+  unqueuedAckDelayMs: number;
   limitBytesUntil: number;
   rememberFrames: boolean;
   drawnSequence: number;
@@ -239,7 +240,7 @@ export class BrowserViewGateway {
       stopView: null,
       lastFrame: null,
       frameSizes: new Map(),
-      lastAckDelayMs: null,
+      unqueuedAckDelayMs: Number.POSITIVE_INFINITY,
       limitBytesUntil: 0,
       rememberFrames: false,
       drawnSequence: 0,
@@ -387,7 +388,7 @@ export class BrowserViewGateway {
     session.socket = client;
     session.lastFrame = null;
     session.frameSizes.clear();
-    session.lastAckDelayMs = null;
+    session.unqueuedAckDelayMs = Number.POSITIVE_INFINITY;
     session.limitBytesUntil = 0;
     session.drawnSequence = 0;
     this.#forgetHeldFrame(session);
@@ -575,6 +576,7 @@ export class BrowserViewGateway {
         width: frame.width,
         height: frame.height,
         sentAt: performance.now(),
+        sentAlone: framesInFlight(session).count === 0,
         bytes: browserViewFrameBytes(frame),
       });
       if (
@@ -624,14 +626,10 @@ export class BrowserViewGateway {
     if (!frame) return;
     const now = performance.now();
     const delay = now - frame.sentAt;
+    session.unqueuedAckDelayMs = frame.sentAlone ? delay : Math.min(session.unqueuedAckDelayMs, delay);
     if (delay < FAST_FRAME_ACK_MS) session.limitBytesUntil = 0;
-    else if (
-      delay >= SLOW_FRAME_ACK_MS &&
-      session.lastAckDelayMs !== null &&
-      delay - session.lastAckDelayMs >= FRAME_DELAY_GROWTH_MS
-    )
+    else if (delay >= SLOW_FRAME_ACK_MS && delay >= QUEUED_FRAME_DELAY_RATIO * session.unqueuedAckDelayMs)
       session.limitBytesUntil = now + RETRY_FULL_WINDOW_MS;
-    session.lastAckDelayMs = delay;
     session.drawnSequence = input.sequence;
     this.#releaseHeldFrame(session, client, false);
   }
