@@ -14,9 +14,10 @@ import { sourceText } from "@openbot/i18n/source";
 import { Effect, Result } from "effect";
 import { parse as parseYaml } from "yaml";
 import { hermesEnvironment, readSavedHermesHome } from "../backend/cli";
+import { EXPORT_SKILL_NAME } from "./agent-import-manifest";
 import { type ArchiveOperationError, archiveCall, archiveFailure } from "./archive-effects";
 import { createRedaction } from "./instance-transfer-service";
-import { archiveDirectory, inspectArchive, normalizedFiles } from "./skill-package";
+import { archiveDirectory, inspectArchive, readSkillArchive } from "./skill-package";
 
 const PROFILE_MARKERS = ["config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db"];
 const MEMORY_DELIMITER = "\n§\n";
@@ -24,7 +25,6 @@ const UNSAFE_FILE_PREFIX = sourceText("error.skill.unsafeFile", { name: "" });
 const MAX_TEXT_BYTES = 256 * 1024;
 const MAX_SKILLS = 200;
 const MAX_JOBS = 200;
-const EXPORT_SKILL_NAME = "openbot-export";
 const SKILL_CODE =
   /^(?:scripts|bin)\/|\.(?:sh|bash|zsh|fish|py|js|mjs|cjs|ts|rb|pl|php|ps1|bat|cmd|exe|go|rs|lua|jar)$/iu;
 const LOCAL_DELIVERY = new Set(["", "local", "origin"]);
@@ -87,7 +87,8 @@ export function profileRoot(directory: string): string {
   return basename(dirname(directory)) === "profiles" ? dirname(dirname(directory)) : directory;
 }
 
-export function displayPath(path: string, home: string = homedir()): string {
+export function displayPath(path: string): string {
+  const home = homedir();
   return path === home || path.startsWith(`${home}${sep}`) ? `~${path.slice(home.length)}` : path;
 }
 
@@ -286,7 +287,7 @@ function readSkillPackage(directory: string) {
     Effect.mapError((failure): unknown => failure.cause),
     Effect.flatMap((bytes) =>
       Effect.try({
-        try: () => ({ files: normalizedFiles(bytes), info: inspectArchive(bytes) }),
+        try: () => ({ files: readSkillArchive(bytes).files, info: inspectArchive(bytes) }),
         catch: (cause) => cause,
       }),
     ),
@@ -374,7 +375,8 @@ const readJobs = Effect.fn("HermesImport.readJobs")(function* (path: string, tim
   return { routines, skipped, gateways: gateways.slice(0, HERMES_IMPORT_LIMITS.names) };
 });
 
-export function routineSchedule(value: unknown, timezone: string, now = new Date()): RoutineSchedule | null {
+export function routineSchedule(value: unknown, timezone: string): RoutineSchedule | null {
+  const now = new Date();
   if (!isDynamicRecord(value)) return null;
   if (value.kind === "cron" && isString(value.expr) && value.expr.trim().split(/\s+/u).length === 5)
     return { kind: "custom", expression: value.expr.trim() };

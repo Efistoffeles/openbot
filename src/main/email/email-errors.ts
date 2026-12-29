@@ -1,8 +1,9 @@
 import { domainToASCII } from "node:url";
-import type { EmailAuthKind, EmailErrorCode } from "@openbot/contracts/ipc";
+import { EMAIL_IMAP_OFF_REASON, type EmailAuthKind, type EmailErrorCode } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, redactText } from "@openbot/logging";
+import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
 import { Cause } from "effect";
 import type { Logger as ImapLogger } from "imapflow";
 import { EmailError } from "./email-operations";
@@ -13,29 +14,12 @@ const loggedReplies = new WeakSet<object>();
 const countedThrottles = new WeakSet<object>();
 const LOGGED_IMAP_LEVELS: ReadonlySet<string> = new Set(["warn", "error", "fatal"]);
 
-const ERROR_KEYS = {
-  auth: "error.email.auth",
-  "app-password": "error.email.appPassword",
-  "oauth-only": "error.email.oauthOnly",
-  network: "error.email.network",
-  tls: "error.email.tls",
-  timeout: "error.email.timeout",
-  server: "error.email.server",
-  keywords: "error.email.keywords",
-  duplicate: "error.email.duplicate",
-  limit: "error.email.limit",
-  missing: "error.email.missing",
-  "too-large": "error.email.tooLarge",
-  "files-gone": "error.email.filesGone",
-  "sender-refused": "error.email.senderRefused",
-  "recipient-refused": "error.email.recipientRefused",
-  "message-refused": "error.email.messageRefused",
-  busy: "error.email.busy",
-  "maybe-sent": "error.email.maybeSent",
-} as const satisfies Record<EmailErrorCode, string>;
-
 export function emailError(code: EmailErrorCode): EmailError {
-  return new EmailError({ code, message: sourceText(ERROR_KEYS[code]) });
+  return new EmailError({ code, message: sourceText(EMAIL_ERROR_KEYS[code]) });
+}
+
+function imapOffError(code: EmailErrorCode): EmailError {
+  return new EmailError({ code, message: sourceText("error.email.imapOff"), reason: EMAIL_IMAP_OFF_REASON });
 }
 
 export type RefusalReason =
@@ -110,6 +94,9 @@ const THROTTLE_TEXT_PATTERN =
 
 const MICROSOFT_BLOCK_PATTERN = /basicauthblocked|5\.7\.139|basic authentication is disabled/iu;
 const APP_PASSWORD_PATTERN = /application[- ]specific password|app[- ]password|web login required|webloginrequired/iu;
+const IMAP_OFF_PATTERN =
+  /\byet to enable imap\b|\bnot enabled for imap\b|\bimap (?:access |service )?(?:is |has been )?(?:currently )?(?:disabled|not enabled|turned off)\b/iu;
+const CREDENTIALS_PATTERN = /\bcredentials?\b|\bpasswords?\b|\buser ?names?\b/iu;
 const AUTH_TEXT_PATTERN = /authenticat|invalid credentials|login failed|logon failure|incorrect password/iu;
 
 interface FailureRecord {
@@ -170,6 +157,11 @@ function isAuthFailure(record: FailureRecord, text: string): boolean {
 
 function failureText(record: FailureRecord): string {
   return [record.responseText, record.response, record.message, record.serverResponseCode, record.command].join(" ");
+}
+
+function isImapOffRefusal(record: FailureRecord): boolean {
+  const reply = `${record.responseText} ${record.response}`.replace(/\s+/gu, " ");
+  return record.authenticationFailed && IMAP_OFF_PATTERN.test(reply) && !CREDENTIALS_PATTERN.test(reply);
 }
 
 function isThrottle(record: FailureRecord): boolean {
@@ -287,7 +279,13 @@ function logUnexplainedFailure(cause: unknown): void {
 export function mailFailure(cause: unknown, context: MailFailureContext): EmailError {
   const code = classifyMailFailure(cause, context);
   if (code === "server" && !(cause instanceof EmailError)) logUnexplainedFailure(cause);
+  if ((code === "auth" || code === "app-password") && causeChain(cause).some(isImapOffRefusal))
+    return imapOffError(code);
   return emailError(code);
+}
+
+export function logAccountCheckFailure(protocol: "imap" | "smtp", { code, reason }: EmailError): void {
+  logger.warn("mail account check failed", { protocol, code, ...(reason ? { reason } : {}) });
 }
 
 const SEND_STEPS: ReadonlySet<string> = new Set(["MAIL FROM", "RCPT TO", "DATA"]);
@@ -360,11 +358,14 @@ function refusedPart(record: FailureRecord, envelope: SendEnvelope): EmailErrorC
   return recipientText ? "recipient-refused" : "message-refused";
 }
 
-function sendRefusal(cause: unknown, envelope: SendEnvelope): EmailErrorCode | null {
+function sendRefusal(cause: unknown, envelope: SendEnvelope, dataSent: boolean): EmailErrorCode | null {
   for (const record of causeChain(cause)) {
     const reply = Number(record.responseCode);
-    if (!SEND_STEPS.has(record.command) || !Number.isInteger(reply)) continue;
-    if (reply < 400 || reply >= 600) continue;
+    if (!Number.isInteger(reply) || reply < 400 || reply >= 600) continue;
+    if (!SEND_STEPS.has(record.command)) {
+      if (reply < 500 && !dataSent) return "busy";
+      continue;
+    }
     return reply < 500 || isThrottle(record) ? "busy" : refusedPart(record, envelope);
   }
   return null;
@@ -378,7 +379,7 @@ export function sendFailure(
 ): EmailError {
   const failure = mailFailure(cause, context);
   if (!UNCONFIRMED_SEND_CODES.has(failure.code)) return failure;
-  const refusal = sendRefusal(cause, envelope);
+  const refusal = sendRefusal(cause, envelope, dataSent);
   if (refusal) return emailError(refusal);
   return dataSent ? emailError("maybe-sent") : failure;
 }

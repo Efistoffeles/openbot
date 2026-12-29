@@ -20,6 +20,8 @@ export const messages = {
   "email.list.label": "Conversazioni",
   "email.list.empty": "Nessuna email",
   "email.list.noMatch": "Nessuna email corrisponde",
+  "email.list.unsearchable":
+    "Il server di posta di {mailboxes} non può cercare nella posta. Cerca nella webmail del tuo provider.",
   "email.list.clear": "Cancella ricerca e filtri",
   "email.list.loading": "Caricamento della posta",
 
@@ -70,6 +72,10 @@ export const messages = {
   "email.filter.remove": "Rimuovi il filtro {name}",
   "email.filter.fromName": "Da {name}",
   "email.filter.showAnyone": "Mostra la posta di chiunque",
+  "email.filter.anyTag": "Qualsiasi tag",
+  "email.sort.label": "Ordina per",
+  "email.sort.date": "Data",
+  "email.sort.tags": "Tag",
 
   "email.senders.label": "Mittenti che vanno in {folder}",
   "email.senders.add": "Aggiungi mittenti",
@@ -101,6 +107,8 @@ export const messages = {
   "email.thread.attachments": "Allegati",
   "email.attachment.save": "Salva {name}",
   "email.thread.truncated": "Questo messaggio è troppo lungo per mostrarlo per intero.",
+  "email.thread.draftNotEditable":
+    "Non puoi modificare questa bozza qui perché contiene formattazione o allegati, oppure è troppo lunga. Modificala nell’app email in cui l’hai scritta.",
   "email.thread.content": "Contenuto del messaggio",
   "email.thread.showPictures": "Mostra immagini",
   "email.thread.loading": "Caricamento della conversazione",
@@ -160,7 +168,9 @@ export const messages = {
   "email.rules.noMatch": "Nessuna regola corrisponde a “{query}”",
   "email.toast.undo": "Annulla",
   "email.toast.moved": "Spostata in {folder}",
+  "email.toast.archiving": "Archiviazione in corso…",
   "email.toast.archived": "Archiviata",
+  "email.toast.archiveFailed": "Impossibile archiviare il messaggio.",
   "email.toast.deleted": "{name} eliminato",
   "email.toast.senderTo": "La posta di {name} va in {folder}",
   "email.toast.senderInbox": "La posta di {name} resta in Posta in arrivo",
@@ -217,6 +227,9 @@ export const messages = {
   "email.compose.send": "Invia",
   "email.compose.sent": "Inviata",
   "email.compose.saveFailed": "Bozza non salvata",
+  "email.compose.senderReplaced": "Inviata da {address}",
+  "email.compose.senderReplacedHint":
+    "Gmail non ha usato {alias}. In Gmail, controlla che sia aggiunto e verificato in Impostazioni > Account > Invia messaggio come.",
   "email.compose.failed": "Impossibile inviare l'email.",
   "email.compose.tooManyRecipients": "Usa al massimo {limit} indirizzi in A, Cc e Ccn.",
   "email.compose.invalidRecipients": "Correggi gli indirizzi in rosso.",

@@ -51,6 +51,7 @@ const UNAUTHORIZED = /\bstatus 401\b|\b401 Unauthorized\b/;
 const CALL_NOT_FOUND = /\bstatus 404\b[\s\S]*(?:\/realtime\/calls\b|\brealtime websocket handshake\b)/;
 const FORBIDDEN = /^(?=[\s\S]*\brealtime\b)[\s\S]*(?:\bstatus 403\b|\b403 Forbidden\b)/;
 const FORBIDDEN_WITHOUT_REASON = /\bstatus 403\b[^:]*:\s*(?:<|Unknown error\b)/;
+const RATE_LIMITED = /\bstatus:? 429\b|\b429 Too Many Requests\b/;
 const CONNECTION_LOST =
   /^(?![\s\S]*\bcontent_filter\b)(?:[\s\S]*\bstream disconnected before completion\b|transport_closed$)/;
 const READ_IN_FULL_LENGTH = 600;
@@ -67,13 +68,19 @@ const VOICE_ROUTING =
   "Listen to the complete turn before responding. Never talk over the user. A short pause or an extra instruction about how to answer is part of the same request. Act on it only once. " +
   "For any task, action, change to ongoing work, request for the agent, or question that needs private or current information, " +
   "delegate the entire request to the backend. This includes requests to put anything in the chat. " +
-  "You cannot do this work yourself. Never promise to do it, acknowledge it or guess the result. " +
-  "Wait silently for the backend response. If in doubt, delegate. " +
+  "You cannot do this work yourself. Never promise to do it or guess the result. " +
+  "Wait for the backend response. If in doubt, delegate. " +
   "When the user only says goodbye or asks to end this call, say one short goodbye in the user's language and do not delegate. " +
   "Only answer directly for small talk and simple questions you can answer from general knowledge or this call alone. " +
   "Give one brief answer without a preamble.";
 const VOICE_INSTRUCTIONS =
   "When you delegate, give the agent the complete request in the user's own words. Do not shorten it or add a question. " +
+  "After you delegate, say only one confirmation of two or three words in the user's language, such as 'One moment.' " +
+  "Never describe the request in it and never say that you pass it on. " +
+  "When the user has asked you to be silent, to hand over silently or to let the agent speak, " +
+  "also in the request itself, do not confirm that request or any later request in this call. " +
+  "Still say the updates and answers. " +
+  "Text on the commentary channel is only a receipt. Never read it aloud. " +
   "Say each spoken update once. Read the quoted text after 'Final answer' immediately, word for word, " +
   "in the language it is written in, also when the user speaks a different language. Never translate it. " +
   "If the answer is a number, say it in words in the user's language. " +
@@ -128,6 +135,8 @@ function wholeSpeech(text: string): string | null {
 const HEARD_LINE_LIMIT = 20;
 const USER_LINE_WAIT_MS = 2_000;
 const MATCH_SETTLE_MS = 500;
+const VOICE_START_LIMIT_MS = 2_000;
+const VOICE_SILENCE_LIMIT_MS = 4_000;
 const ENDED_CALL_KEPT_MS = 60 * 60_000;
 const transcriptKey = (text: string) =>
   text
@@ -267,7 +276,12 @@ interface DeliveryUpdates {
   readonly since: number;
   readonly texts: Set<string>;
   readonly said: Set<string>;
-  readonly speech: Map<Fiber.Fiber<void>, { started: boolean }>;
+  readonly speech: Map<Fiber.Fiber<void>, { started: boolean; isUpdate?: true }>;
+}
+
+interface VoiceOutput {
+  silentAt: number;
+  readonly ended: Deferred.Deferred<void>;
 }
 
 interface LiveSession {
@@ -297,6 +311,7 @@ interface LiveSession {
   readonly onRequest: (request: AppServerRequest) => void;
   readonly onExit: (error: Error) => void;
   readonly speech: Semaphore.Semaphore;
+  voiceOutput: VoiceOutput | null;
   readonly answeredTurns: Set<string>;
   readonly tasks: Set<Fiber.Fiber<void>>;
   readonly updates: Map<string, DeliveryUpdates>;
@@ -372,8 +387,12 @@ export class LiveVoice {
       onNotification: (notification) => this.#notification(session, notification),
       onRequest: (request) =>
         relay.client.respondError(request.id, { code: -32601, message: "No tools in live voice." }),
-      onExit: () => this.#end(session, sourceText("error.voice.live.disconnected")),
+      onExit: (error) => {
+        logger.warn("Codex stopped during live voice.", { reason: this.#logReason(error.message) });
+        this.#end(session, sourceText("error.voice.live.disconnected"));
+      },
       speech: Semaphore.makeUnsafe(1),
+      voiceOutput: null,
       answeredTurns: new Set(),
       tasks: new Set(),
       updates: new Map(),
@@ -430,6 +449,7 @@ export class LiveVoice {
               },
             ],
             delegationAckFiller: false,
+            codexResponseHandoffMode: "commentary",
             ...(liveVoice ? { voice: liveVoice } : {}),
             ...(input.model ? { model: input.model } : {}),
           },
@@ -544,6 +564,8 @@ export class LiveVoice {
             { type: "transcript", sessionId: session.id, role, text, final },
             session.owner?.memberId ?? null,
           );
+        if (role === "assistant" && final) voiceEnded(session);
+        else if (role === "assistant" && text) expectVoice(session, VOICE_SILENCE_LIMIT_MS);
         if (final || text) trackTranscript(session, role, final, text ?? "");
         return;
       }
@@ -729,15 +751,19 @@ export class LiveVoice {
           if (Date.parse(message.createdAt) < updates.since || !showsNarration(message.text, updates.texts)) continue;
           const text = speechTextFromMarkdown(this.#hooks.redact(message.text));
           if (session.queueNotice && session.queueNotice !== "spoken") this.#updateQueueNotice(session);
+          if (!text) continue;
           const key = transcriptKey(text);
-          const request = { started: false };
+          for (const { speech } of this.#turnUpdates(session, turnId)) dropWaiting(speech, true);
+          const request = { started: false, isUpdate: true as const };
           const fiber = this.#say(
             session,
-            Effect.sync(() => {
-              request.started = true;
-              if (key) updates.said.add(key);
-              return { text };
-            }),
+            untilVoiceEnds(session).pipe(
+              Effect.map(() => {
+                request.started = true;
+                if (key) updates.said.add(key);
+                return { text };
+              }),
+            ),
             true,
             () => updates.said.delete(key),
           );
@@ -768,7 +794,7 @@ export class LiveVoice {
     const updates = session.updates.get(deliveryId);
     if (!updates) return;
     session.updates.delete(deliveryId);
-    for (const [fiber, { started }] of updates.speech) if (!started) Effect.runFork(Fiber.interrupt(fiber));
+    dropWaiting(updates.speech);
   }
 
   #speech(agentId: string, reply: LiveVoiceReply): Effect.Effect<SpokenLine> {
@@ -786,7 +812,7 @@ export class LiveVoice {
       Effect.map((summary) => (summary.trim() ? final(summary.trim()) : note(LONG_ANSWER_FALLBACK))),
       Effect.catch((failure) =>
         Effect.sync(() => {
-          logger.warn("Could not make a summary of an answer for live voice.", { error: failure.cause });
+          logger.warn("Could not make a summary of an answer for live voice.", { reason: this.#causeReason(failure) });
           return note(LONG_ANSWER_FALLBACK);
         }),
       ),
@@ -805,6 +831,7 @@ export class LiveVoice {
         if (!line.text || !threadId || !this.#sessions.has(session.id)) return Effect.void;
         const text = this.#hooks.redact(line.text);
         const input = this.#hooks.redact(speechInput({ ...line, text }));
+        expectVoice(session, VOICE_START_LIMIT_MS);
         return session.client
           .request("thread/realtime/appendSpeech", { threadId, text: input }, decodeRecordResponse)
           .pipe(
@@ -816,7 +843,7 @@ export class LiveVoice {
               },
               onFailure: (failure) => {
                 onRefused?.();
-                logger.warn("Live voice could not say an answer.", { error: failure });
+                logger.warn("Live voice could not say an answer.", { reason: this.#causeReason(failure) });
               },
             }),
           );
@@ -834,7 +861,9 @@ export class LiveVoice {
 
   #relayFailure(failure: LiveVoiceFailed, agentId: string): LiveVoiceFailed {
     const message = failure.cause instanceof Error ? failure.cause.message : "";
-    return matchingSourceKeys(message).length > 0 ? failure : this.#startFailure(failure, agentId);
+    if (matchingSourceKeys(message).length === 0) return this.#startFailure(failure, agentId);
+    logger.warn("Codex was not ready for live voice.", { reason: this.#logReason(message) });
+    return failure;
   }
 
   #startFailure(failure: LiveVoiceFailed, agentId: string): LiveVoiceFailed {
@@ -842,25 +871,38 @@ export class LiveVoice {
     const text = this.#plainText(message, agentId);
     if (text) return liveFailure(text);
     if (isFixedSourceText(message)) return failure;
-    const fullReason = sourceTextValues(message, "error.voice.live.failed")?.reason ?? this.#hooks.redact(message);
-    logger.warn("Codex could not start live voice.", { reason: fullReason.slice(0, REASON_LIMIT) });
-    const reason = Array.from(fullReason).slice(0, START_REASON_LIMIT).join("");
+    const loggedReason = sourceTextValues(message, "error.voice.live.failed")?.reason;
+    if (loggedReason === undefined)
+      logger.warn("Codex could not start live voice.", { reason: this.#logReason(message) });
+    const reason = Array.from(loggedReason ?? this.#hooks.redact(message))
+      .slice(0, START_REASON_LIMIT)
+      .join("");
     return liveFailure(sourceText("error.voice.live.startFailed", { reason }));
   }
 
   #reason(message: string | null, agentId: string): string {
     if (!message) return sourceText("error.voice.live.disconnected");
-    return (
-      this.#plainText(message, agentId) ??
-      this.#connectionLost(message) ??
-      sourceText("error.voice.live.failed", { reason: this.#hooks.redact(message).slice(0, REASON_LIMIT) })
-    );
+    const text = this.#plainText(message, agentId) ?? this.#connectionLost(message);
+    if (text) return text;
+    const reason = this.#logReason(message);
+    logger.warn("Codex ended live voice with an error.", { reason });
+    return sourceText("error.voice.live.failed", { reason });
+  }
+
+  #causeReason({ cause }: { readonly cause: unknown }): string {
+    if (cause instanceof Error && !cause.message && cause.cause !== undefined)
+      return this.#causeReason({ cause: cause.cause });
+    return this.#logReason(cause instanceof Error ? cause.message : String(cause));
+  }
+
+  #logReason(message: string): string {
+    return this.#hooks.redact(message).slice(0, REASON_LIMIT);
   }
 
   #connectionLost(message: string): string | null {
     if (!CONNECTION_LOST.test(message)) return null;
     logger.warn("Live voice lost its connection to OpenAI.", {
-      reason: this.#hooks.redact(message).slice(0, REASON_LIMIT),
+      reason: this.#logReason(message),
     });
     return sourceText("error.voice.live.connectionLost");
   }
@@ -871,21 +913,23 @@ export class LiveVoice {
       ? "error.voice.live.unavailable"
       : FORBIDDEN.test(message) || FORBIDDEN_WITHOUT_REASON.test(message)
         ? "error.voice.live.refused"
-        : null;
+        : RATE_LIMITED.test(message)
+          ? "error.voice.live.limited"
+          : null;
     if (!key) return null;
     logger.warn("OpenAI refused the live voice call.", {
       text: key,
-      reason: this.#hooks.redact(message).slice(0, REASON_LIMIT),
+      reason: this.#logReason(message),
     });
     return sourceText(key);
   }
 
-  #unauthorized(message: string, agentId: string): string | null {
+  #unauthorized(message: string, agentId: string): string {
     logger.warn("OpenAI refused the live voice credentials.", {
-      reason: this.#hooks.redact(message).slice(0, REASON_LIMIT),
+      reason: this.#logReason(message),
     });
     if (this.#hooks.otherAccounts(agentId)) return sourceText("error.voice.live.chooseAccount");
-    return this.#hooks.signInRequired() ? sourceText("error.voice.live.signIn") : null;
+    return sourceText(this.#hooks.signInRequired() ? "error.voice.live.signIn" : "error.voice.live.signInRefused");
   }
 
   readonly #stopSession = Effect.fn("LiveVoice.stopSession")(function* (this: LiveVoice, session: LiveSession) {
@@ -932,6 +976,32 @@ export class LiveVoice {
     if (announce) this.#hooks.emit({ type: "ended", sessionId: session.id, error }, session.owner?.memberId ?? null);
   }
 }
+
+function dropWaiting(speech: DeliveryUpdates["speech"], onlyUpdates = false): void {
+  for (const [fiber, { started, isUpdate }] of speech)
+    if (!started && (isUpdate || !onlyUpdates)) Effect.runFork(Fiber.interrupt(fiber));
+}
+
+function expectVoice(session: LiveSession, limitMs: number): void {
+  const silentAt = performance.now() + limitMs;
+  if (session.voiceOutput) session.voiceOutput.silentAt = Math.max(session.voiceOutput.silentAt, silentAt);
+  else session.voiceOutput = { silentAt, ended: Deferred.makeUnsafe<void>() };
+}
+
+function voiceEnded(session: LiveSession): void {
+  const output = session.voiceOutput;
+  session.voiceOutput = null;
+  if (output) Deferred.doneUnsafe(output.ended, Effect.void);
+}
+
+const untilVoiceEnds = Effect.fn("LiveVoice.untilVoiceEnds")(function* (session: LiveSession) {
+  while (session.voiceOutput) {
+    const { silentAt, ended } = session.voiceOutput;
+    const remaining = silentAt - performance.now();
+    if (remaining <= 0) voiceEnded(session);
+    else yield* Deferred.await(ended).pipe(Effect.timeoutOption(Math.ceil(remaining)));
+  }
+});
 
 const lastTranscript = Effect.fn("LiveVoice.lastTranscript")(function* (session: LiveSession) {
   while (session.threadId && session.userLine) yield* Deferred.await(session.userLine.changed);
