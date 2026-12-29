@@ -3,7 +3,17 @@ import { Button } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import { prefersReducedMotion } from "@openbot/ui/utils";
 import { Portal } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show, untrack } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createProjection,
+  createSignal,
+  createStore,
+  For,
+  onSettled,
+  Show,
+  untrack,
+} from "solid-js";
 import type { DayMarkerOptions } from "./chat-day-markers";
 import type { ChatVirtualizer } from "./createChatVirtualizer";
 
@@ -225,7 +235,7 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
   const [held, setHeld] = createSignal(false);
   const [near, setNear] = createSignal(false);
   const [card, setCard] = createSignal<CardPlace>();
-  const [focusedKey, setFocusedKey] = createSignal<string>();
+  const [focusedIndex, setFocusedIndex] = createSignal(-1);
   const [viewport, setViewport] = createStore({ pitch: 0, height: 0, offset: 0 });
 
   let nav: HTMLElement | undefined;
@@ -388,7 +398,7 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
     () => (rail.shown ? rail.height : 0),
     (height) => {
       if (!height || !track) {
-        setFocusedKey(undefined);
+        setFocusedIndex(-1);
         return;
       }
       const pitch = Number.parseFloat(getComputedStyle(track).getPropertyValue("--chat-scroll-rail-pitch"));
@@ -448,7 +458,7 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
   };
   const leaveRail = () => {
     setHeld(false);
-    const key = focusedKey();
+    const key = props.sections()[focusedIndex()]?.key;
     if (key !== undefined && nav?.querySelector(":focus-visible")) placeCard(key);
     else setCard(undefined);
   };
@@ -477,37 +487,21 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
     const distance = Math.abs(index - open);
     return open >= 0 && (distance === 1 || distance === 2) ? String(distance) : undefined;
   };
-  const first = createMemo(() => (viewport.pitch ? Math.floor(viewport.offset / viewport.pitch) : 0));
-  const markers = createMemo(() => {
-    const sections = props.sections();
-    const active = rail.active;
-    const focus = focusedKey();
-    const focused = focus === undefined ? -1 : sections.findIndex((section) => section.key === focus);
-    const visible = viewport.pitch ? Math.ceil(viewport.height / viewport.pitch) : 0;
-    const start = Math.max(0, first() - MARKER_BUFFER);
-    const end = Math.min(sections.length, first() + visible + MARKER_BUFFER);
-    const indexes = new Set([0, sections.length - 1, active, openIndex()]);
-    for (let index = start; index < end; index++) indexes.add(index);
-    if (focused >= 0) {
-      indexes.add(focused - 1);
-      indexes.add(focused);
-      indexes.add(focused + 1);
+  const state = (index: number) => {
+    if (index === rail.active) return "active";
+    return index < rail.active ? "read" : "unread";
+  };
+  const drawnMarkers = createProjection<Record<number, true>>(() => {
+    const focused = focusedIndex();
+    const drawnIndexes = new Set([0, count() - 1, rail.active, openIndex()]);
+    if (focused >= 0) for (const index of [focused - 1, focused, focused + 1]) drawnIndexes.add(index);
+    if (viewport.pitch) {
+      const start = Math.floor(viewport.offset / viewport.pitch) - MARKER_BUFFER;
+      const end = Math.ceil((viewport.offset + viewport.height) / viewport.pitch) + MARKER_BUFFER;
+      for (let index = start; index < end; index++) drawnIndexes.add(index);
     }
-    const items = [];
-    let previous = -1;
-    for (const index of [...indexes].sort((a, b) => a - b)) {
-      const section = sections[index];
-      if (!section) continue;
-      items.push({
-        section,
-        index,
-        gap: index - previous - 1,
-        state: index === active ? "active" : index < active ? "read" : "unread",
-      });
-      previous = index;
-    }
-    return items;
-  });
+    return Object.fromEntries([...drawnIndexes].map((index) => [index, true]));
+  }, {});
 
   return (
     <Show when={rail.shown}>
@@ -537,46 +531,46 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
             onScroll={onTrackScroll}
           >
             <ol class="chat-scroll-rail-list">
-              <For each={markers()} keyed={(marker) => marker.section.key}>
-                {(marker) => (
+              <For each={props.sections()} keyed={false}>
+                {(section, index) => (
                   <li
                     class="chat-scroll-rail-item"
+                    aria-hidden={drawnMarkers[index] ? undefined : "true"}
                     aria-setsize={count()}
-                    aria-posinset={marker().index + 1}
-                    style={{ "margin-top": `calc(${marker().gap} * var(--chat-scroll-rail-pitch))` }}
-                    data-state={marker().state}
-                    data-open={card()?.key === marker().section.key ? "" : undefined}
-                    data-open-distance={openDistance(marker().index)}
+                    aria-posinset={index + 1}
+                    data-state={drawnMarkers[index] ? state(index) : undefined}
+                    data-open={card()?.key === section().key ? "" : undefined}
+                    data-open-distance={openDistance(index)}
                   >
-                    <Button
-                      variant="link"
-                      type="button"
-                      class="chat-scroll-rail-link"
-                      aria-label={marker().section.label}
-                      aria-current={marker().state === "active" ? "location" : undefined}
-                      onPointerEnter={() => placeCard(marker().section.key)}
-                      onFocus={() => {
-                        setFocusedKey(marker().section.key);
-                        placeCard(marker().section.key);
-                      }}
-                      onBlur={(event) => {
-                        const windowLeft = document.activeElement === event.currentTarget;
-                        const staysInRail = event.relatedTarget instanceof Node && nav?.contains(event.relatedTarget);
-                        if (!windowLeft && !staysInRail) setFocusedKey(undefined);
-                        closeCard(marker().section.key);
-                      }}
-                      onClick={() => {
-                        opened = marker().section.key;
-                        jump =
-                          drawn === undefined || prefersReducedMotion()
-                            ? undefined
-                            : { from: drawn, startedAt: performance.now() };
-                        schedule(false);
-                        props.onJump(marker().index);
-                      }}
-                    >
-                      <span class="chat-scroll-rail-tick" aria-hidden="true" />
-                    </Button>
+                    <Show when={drawnMarkers[index]}>
+                      <Button
+                        variant="link"
+                        type="button"
+                        class="chat-scroll-rail-link"
+                        aria-label={section().label}
+                        aria-current={index === rail.active ? "location" : undefined}
+                        onPointerEnter={() => placeCard(section().key)}
+                        onFocus={() => {
+                          setFocusedIndex(index);
+                          placeCard(section().key);
+                        }}
+                        onBlur={(event) => {
+                          if (document.activeElement !== event.currentTarget) setFocusedIndex(-1);
+                          closeCard(section().key);
+                        }}
+                        onClick={() => {
+                          opened = section().key;
+                          jump =
+                            drawn === undefined || prefersReducedMotion()
+                              ? undefined
+                              : { from: drawn, startedAt: performance.now() };
+                          schedule(false);
+                          props.onJump(index);
+                        }}
+                      >
+                        <span class="chat-scroll-rail-tick" aria-hidden="true" />
+                      </Button>
+                    </Show>
                   </li>
                 )}
               </For>
