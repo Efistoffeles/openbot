@@ -6227,7 +6227,7 @@ export class OpenBotToolRouter {
       (delivery) =>
         this.#hooks.steerAgentMessage(delivery.recipientAgentId, delivery.id).pipe(
           Effect.map((steer) => {
-            this.#mailboxSync.emitQueue(delivery.recipientAgentId);
+            this.#mailboxSync.emitQueueOrRetry(delivery.recipientAgentId);
             this.#drain.scheduleDrain(delivery.recipientAgentId);
             return sentDelivery(
               delivery,

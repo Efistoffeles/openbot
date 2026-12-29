@@ -8,6 +8,7 @@ import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import {
   AGENT_PROVIDERS,
   AGENT_RUNTIME_TEXT_LIMIT,
+  type AgentEvent,
   CONVERSATION_SNAPSHOT_MESSAGE_LIMIT,
   type ConversationMessage,
   isQueuedMessageReceipt,
@@ -1027,18 +1028,39 @@ async function checkReplyReceipt() {
     database.connection.exec("DROP TRIGGER reject_reply");
   }
 
-  const thread = store.ensureThreadIdNow(sender);
+  const shownToSender = new Map<string, string | undefined>();
+  const recordShown = (event: AgentEvent) => {
+    const messages =
+      event.type === "conversation"
+        ? event.snapshot.messages
+        : event.type === "conversation-page"
+          ? event.page.messages
+          : [];
+    for (const { exchange } of messages)
+      if (exchange?.direction === "outgoing") shownToSender.set(exchange.messageId, exchange.deliveries[0]?.status);
+  };
+  agents.on("event", recordShown);
   const read = database.deletedConversationMessageIds;
-  let savedReplies = 0;
-  let failuresLeft = 2;
+  let failuresLeft = 0;
+  let failsFor = (_threadId: string) => false;
+  const failRefreshes = (agentId: string, count: number, when: () => boolean) => {
+    const failingThread = store.ensureThreadIdNow(agentId);
+    failsFor = (threadId) => threadId === failingThread && when();
+    failuresLeft = count;
+  };
+  const afterNextReply = () => {
+    const saved = replies().length;
+    return () => replies().length > saved;
+  };
   database.deletedConversationMessageIds = (threadId) => {
-    if (failuresLeft > 0 && threadId === thread && replies().length > savedReplies) {
+    if (failuresLeft > 0 && failsFor(threadId)) {
       failuresLeft -= 1;
       throw new Error("database disk image is malformed");
     }
     return read.call(database, threadId);
   };
   try {
+    failRefreshes(sender, 2, afterNextReply());
     const reply = call(recipient, "Report checked.", original.messageId);
     const [sent, repeated] = await send(sender, "receipt-refresh", [reply, reply]);
     const receipt = receiptOf(sent);
@@ -1059,30 +1081,69 @@ async function checkReplyReceipt() {
       chat.messages.filter((message) => message.exchange?.messageId === receipt?.messageId).length === 1,
     );
 
-    writeFileSync(
-      planFile,
-      JSON.stringify({ ...JSON.parse(readFileSync(planFile, "utf8")), "receipt-busy": ["steer"] }),
-    );
-    await runCauseEffect(agents.sendMessage({ agentId: recipient, text: "STEP:receipt-busy" }, MEMBER));
-    const active = await waitFor("the recipient to start work", () =>
-      agents
-        .listQueue(recipient)
-        .deliveries.find((item) => item.status === "running" && item.text === "STEP:receipt-busy"),
-    );
-    savedReplies = replies().length;
-    failuresLeft = 1;
-    const [steered] = await send(sender, "receipt-steered", [call(recipient, "One more.", original.messageId)]);
+    failRefreshes(recipient, 1, afterNextReply());
+    const late = call(recipient, "Checked again.", original.messageId);
+    const [saved] = await send(sender, "receipt-recipient", [late]);
+    const savedId = receiptOf(saved)?.messageId;
     pass(
-      "A failed sender refresh does not interrupt a reply to a busy recipient",
-      failuresLeft === 0 && receiptOf(steered)?.deliveries[0]?.status === "running",
-      steered?.text,
+      "A failed refresh of the recipient's chat keeps the successful send result",
+      failuresLeft === 0 && !!savedId,
+      saved?.text,
     );
     await idle(recipient);
     pass(
-      "The busy recipient gets the reply in the current turn",
-      replies().some((item) => item.turnId === active.turnId && item.status === "completed"),
+      "The recipient still gets that reply once",
+      replies()
+        .filter((item) => item.text === late.args.text)
+        .map((item) => item.status)
+        .join() === "completed",
     );
+
+    const last = call(recipient, "All done.", original.messageId);
+    const lastReply = () => replies().find((item) => item.text === last.args.text);
+    failRefreshes(sender, 1, () => lastReply()?.status === "completed");
+    const [ended] = await send(sender, "receipt-ended", [last]);
+    const endedId = receiptOf(ended)?.messageId;
+    assert.ok(endedId, ended?.text);
+    await idle(recipient);
+    await waitFor("the failed refresh", () => failuresLeft === 0);
+    await waitFor(
+      "the sender's chat to show the finished reply",
+      () => shownToSender.get(endedId) === "completed",
+      3_000,
+    );
+    pass("A failed sender refresh at the end of the recipient's turn is repaired", true);
+
+    const startBusyTurn = async () => {
+      const previous = agents.listQueue(recipient).deliveries.map(({ id }) => id);
+      const plan = { ...JSON.parse(readFileSync(planFile, "utf8")), "receipt-busy": ["steer"] };
+      writeFileSync(planFile, JSON.stringify(plan));
+      await runCauseEffect(agents.sendMessage({ agentId: recipient, text: "STEP:receipt-busy" }, MEMBER));
+      return waitFor("the recipient to start work", () =>
+        agents.listQueue(recipient).deliveries.find((item) => item.status === "running" && !previous.includes(item.id)),
+      );
+    };
+    for (const [chat, agentId] of [
+      ["sender", sender],
+      ["recipient", recipient],
+    ] as const) {
+      const active = await startBusyTurn();
+      failRefreshes(agentId, 1, afterNextReply());
+      const text = `One more for the ${chat}.`;
+      const [steered] = await send(sender, `receipt-steered-${chat}`, [call(recipient, text, original.messageId)]);
+      pass(
+        `A failed ${chat} refresh does not interrupt a reply to a busy recipient`,
+        failuresLeft === 0 && receiptOf(steered)?.deliveries[0]?.status === "running",
+        steered?.text,
+      );
+      await idle(recipient);
+      pass(
+        `The busy recipient gets the reply in the current turn after a failed ${chat} refresh`,
+        replies().some((item) => item.text === text && item.turnId === active.turnId && item.status === "completed"),
+      );
+    }
   } finally {
+    agents.off("event", recordShown);
     database.deletedConversationMessageIds = read;
   }
 }

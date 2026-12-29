@@ -319,7 +319,7 @@ export class QueueControls {
     }
     const liveSnapshot = () => this.#conversation.ensureSnapshot(agent.id, publicThreadId);
     yield* this.#mailbox.markSteering(input.deliveryId, turnId).pipe(toQueueOperationFailed);
-    this.#mailboxSync.emitQueue(agent.id);
+    this.#mailboxSync.emitQueueOrRetry(agent.id);
     const provider = agent.provider;
     const note = steerNoteFor(provider, context.delivery.sender, context.delivery.text);
     const turnDeliveries = this.#mailbox
@@ -471,7 +471,9 @@ export class QueueControls {
       if (joinedTurn)
         this.#conversation.emitConversation(current, "queue.message-steered", { deliveryId: input.deliveryId });
       else this.#conversation.emitConversation(current);
-    });
+    }).pipe(
+      Effect.catch((failure) => Effect.sync(() => this.#mailboxSync.retryFailedRefresh(agent.id, failure.cause))),
+    );
   }, Effect.uninterruptible);
 }
 

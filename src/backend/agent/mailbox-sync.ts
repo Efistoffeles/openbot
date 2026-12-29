@@ -331,19 +331,27 @@ export class MailboxSync {
     this.#emitThreadRequests();
     const affectedAgents = new Set([agentId, ...this.#mailbox.senderAgentIdsForRecipient(agentId)]);
     for (const affectedAgentId of affectedAgents) {
-      try {
-        const snapshot = this.#conversation.snapshot(affectedAgentId);
-        if (!snapshot) continue;
-        const before = syncedFields(snapshot);
-        this.syncMailboxMessages(snapshot);
-        if (syncChanged(before, snapshot)) this.#conversation.emitConversation(snapshot);
-        else if (!this.#conversation.hasPublishedConversation(affectedAgentId))
-          this.#conversation.publishConversation(snapshot, conversationContentSignature(snapshot));
-      } catch (error) {
-        if (affectedAgentId === agentId) throw error;
-        logger.warn("The sender's chat could not be updated after a queue change.", { error: toLogValue(error) });
-      }
+      const snapshot = this.#conversation.snapshot(affectedAgentId);
+      if (!snapshot) continue;
+      const before = syncedFields(snapshot);
+      this.syncMailboxMessages(snapshot);
+      if (syncChanged(before, snapshot)) this.#conversation.emitConversation(snapshot);
+      else if (!this.#conversation.hasPublishedConversation(affectedAgentId))
+        this.#conversation.publishConversation(snapshot, conversationContentSignature(snapshot));
     }
+  }
+
+  emitQueueOrRetry(agentId: string): void {
+    try {
+      this.emitQueue(agentId);
+    } catch (error) {
+      this.retryFailedRefresh(agentId, error);
+    }
+  }
+
+  retryFailedRefresh(agentId: string, error: unknown): void {
+    logger.warn("A chat could not be updated after a saved queue change.", { error: toLogValue(error) });
+    this.retryDeliveryReconciliation(agentId);
   }
 
   retryDeliveryReconciliation(agentId: string, turnId?: string, deliveryIds: readonly string[] = []): void {
