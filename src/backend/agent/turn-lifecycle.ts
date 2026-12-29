@@ -7284,7 +7284,10 @@ export class TurnLifecycle {
         ownLane &&
         answeredOnly &&
         failover?.movesToBackup &&
-        deliveries.every(({ delivery }) => isTeammateRequest(delivery));
+        deliveries.every(
+          ({ delivery }) =>
+            isTeammateRequest(delivery) && this.#mailbox.hasFinalResultFrom(agentId, delivery.messageId),
+        );
       this.#noteGreetingTurn(
         turnId,
         deliveries.map(({ delivery }) => delivery.id),

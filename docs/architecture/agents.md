@@ -280,10 +280,13 @@ turn. Side threads keep their own marks. The rule is on the host, so older clien
 desktop, the web client and the phone show no notification for it and play no completion sound
 (`teammateTurnCompleted` in `packages/team-client/src/agent-notifications.ts`). A prompt, an
 approval, a browser step and a failed turn still notify. If the model reaches capacity, or its
-provider retries at a rate limit, after it has answered every teammate request in a main chat, the
-switch to a backup model sets `quiet` on the completion event. The chat keeps the error. The backup
-handles the next request. A turn that a teammate's result started still notifies, because its answer
-to the person or teammate who asked can be missing.
+provider retries at a rate limit, after it has sent the final result of every teammate request in a
+main chat, the switch to a backup model sets `quiet` on the completion event. The chat keeps the
+error. The backup handles the next request. A final result starts with `Status: done` or
+`Status: blocked` and expects no answer (`hasFinalResultFrom`). After an acknowledgement, a partial
+result or a question, the work can be unfinished, so the turn still notifies. A turn that a teammate's
+result started also still notifies, because its answer to the person or teammate who asked can be
+missing.
 The result of a task also notifies. Its turn has the same origin because the agent sends the brief
 to itself, but it arrives as
 `thread-turn-completed`. The clients decide this from the released

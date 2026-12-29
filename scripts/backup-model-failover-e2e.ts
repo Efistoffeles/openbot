@@ -2438,64 +2438,77 @@ try {
     return outcome;
   });
 
-  for (const cause of ["capacity", "rate-limit"] as const)
-    await check(`a ${cause} hand-off after a teammate reply sends no failure notification`, async () => {
-      await rm(heldTurnFile, { force: true });
-      await restart();
-      const requester = await createCodex(`Requester ${cause}`);
-      const askTeammate = codexTools;
-      assert.ok(askTeammate, "The requester ran a turn.");
-      const responder = await createCodex(`Responder ${cause}`, automaticBackups);
-      const earlierTools = codexTools;
-      const since = events.length;
-      const { deliveries } = await askTeammate("send_message", {
-        recipientAgentIds: [responder.id],
-        text: `answered-then-${cause}`,
-        expectsReply: true,
-      });
-      const requestId = deliveries[0]?.id;
-      assert.ok(requestId, "The request has a delivery.");
-      const answer = await waitFor("the responder to start", () => (codexTools === earlierTools ? null : codexTools));
-      await waitFor("the request to run", () => mailbox.getDelivery(requestId)?.delivery.status === "running");
-      const request = mailbox.getDelivery(requestId)?.delivery;
-      assert.ok(request, "The request is in the mailbox.");
-      await answer(
-        "send_message",
-        {
-          recipientAgentIds: [requester.id],
-          text: "Result sent.",
-          replyToMessageId: request.messageId,
-          expectsReply: false,
-        },
-        true,
-      );
-      const replies = () =>
-        service.listQueue(requester.id).deliveries.filter((entry) => entry.replyToMessageId === request.messageId);
-      await waitFor("the requester to receive the reply", () => replies()[0]?.status === "completed");
-      writeFileSync(heldTurnFile, "release");
-      const ended = await waitFor("the responder to stop", () =>
-        events.slice(since).find((event) => event.type === "turn-completed" && event.agentId === responder.id),
-      );
-      assert.ok(ended.type === "turn-completed");
-      assert.equal(ended.status, "failed", "The turn keeps its failure.");
-      assert.ok(service.getRuntimeSnapshot().failedTurns.some(({ turnId }) => turnId === ended.turnId));
-      assert.ok(errorsFor(responder.id, since).length > 0, "The chat shows the error.");
-      assert.equal(mailbox.getDelivery(requestId)?.delivery.status, "completed", "The request is complete.");
-      assert.equal(
-        notificationForAgentEvent(ended, service.listAgents(), translateFor("en"), "all"),
-        null,
-        "No failure notification goes out for an answered request.",
-      );
-      const next = await send(responder.id, "Next request.");
-      assert.equal(next.status, "completed", `The backup runs the next request: ${next.error}`);
-      assert.equal(agentOf(responder.id).provider, "claude", "The responder is on its backup model.");
-      assert.deepEqual(
-        replies().map(({ text }) => text),
-        ["Result sent."],
-        "The requester gets one reply.",
-      );
-      return { request: "completed", replies: replies().length, status: ended.status, quiet: ended.quiet };
-    });
+  const teammateResult = "Status: done\nResult: The report is ready.\nEvidence: none";
+  for (const [cause, reply, text, alerts] of [
+    ["capacity", "result", teammateResult, false],
+    ["rate-limit", "result", teammateResult, false],
+    ["capacity", "blocked result", "**Status:** blocked\nResult: No access.\nUnblock: Share the file.", false],
+    ["capacity", "acknowledgement", "On it, I will report back when it is done.", true],
+    ["capacity", "partial result", "Status: partial\nResult: Half is ready. The rest follows.", true],
+    ["capacity", "question", "Which file do you mean?", true],
+  ] as const)
+    await check(
+      `a ${cause} hand-off after a teammate ${reply} ${alerts ? "keeps the" : "sends no"} failure notification`,
+      async () => {
+        await rm(heldTurnFile, { force: true });
+        await restart();
+        const requester = await createCodex(`Requester ${cause} ${reply}`);
+        const askTeammate = codexTools;
+        assert.ok(askTeammate, "The requester ran a turn.");
+        const responder = await createCodex(`Responder ${cause} ${reply}`, automaticBackups);
+        const earlierTools = codexTools;
+        const since = events.length;
+        const { deliveries } = await askTeammate("send_message", {
+          recipientAgentIds: [responder.id],
+          text: `answered-then-${cause}`,
+          expectsReply: true,
+        });
+        const requestId = deliveries[0]?.id;
+        assert.ok(requestId, "The request has a delivery.");
+        const answer = await waitFor("the responder to start", () => (codexTools === earlierTools ? null : codexTools));
+        await waitFor("the request to run", () => mailbox.getDelivery(requestId)?.delivery.status === "running");
+        const request = mailbox.getDelivery(requestId)?.delivery;
+        assert.ok(request, "The request is in the mailbox.");
+        await answer(
+          "send_message",
+          {
+            recipientAgentIds: [requester.id],
+            text,
+            replyToMessageId: request.messageId,
+            expectsReply: reply === "question",
+          },
+          true,
+        );
+        const replies = () =>
+          service.listQueue(requester.id).deliveries.filter((entry) => entry.replyToMessageId === request.messageId);
+        await waitFor("the requester to receive the reply", () => replies()[0]?.status === "completed");
+        writeFileSync(heldTurnFile, "release");
+        const ended = await waitFor("the responder to stop", () =>
+          events.slice(since).find((event) => event.type === "turn-completed" && event.agentId === responder.id),
+        );
+        assert.ok(ended.type === "turn-completed");
+        assert.equal(ended.status, "failed", "The turn keeps its failure.");
+        assert.ok(service.getRuntimeSnapshot().failedTurns.some(({ turnId }) => turnId === ended.turnId));
+        assert.ok(errorsFor(responder.id, since).length > 0, "The chat shows the error.");
+        if (reply !== "question")
+          assert.equal(mailbox.getDelivery(requestId)?.delivery.status, "completed", "The request is complete.");
+        const alert = notificationForAgentEvent(ended, service.listAgents(), translateFor("en"), "all");
+        assert.equal(
+          alert?.body ?? null,
+          alerts ? translateFor("en")("notification.failed") : null,
+          "Only a final result makes the hand-off silent.",
+        );
+        const next = await send(responder.id, "Next request.");
+        assert.equal(next.status, "completed", `The backup runs the next request: ${next.error}`);
+        assert.equal(agentOf(responder.id).provider, "claude", "The responder is on its backup model.");
+        assert.deepEqual(
+          replies().map((entry) => entry.text),
+          [text],
+          "The requester gets one reply.",
+        );
+        return { request: "completed", replies: replies().length, status: ended.status, alert: alert?.body ?? null };
+      },
+    );
 
   await check("a hand-off after a thank-you for a teammate's result keeps the failure notification", async () => {
     await rm(heldTurnFile, { force: true });
