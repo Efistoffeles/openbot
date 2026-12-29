@@ -3801,7 +3801,6 @@ export class OpenBotToolRouter {
         return openBotToolFailure(
           "Send your result to the teammate who asked with openbot.send_message first, then call this tool again.",
         );
-      if (outcome === "repeated") return openBotToolFailure(QUIET_REPEAT_NOTE);
       if (forNextAgent && channelRun === null)
         this.#routines.reportToNextAgent(
           senderAgentId,
@@ -3809,6 +3808,7 @@ export class OpenBotToolRouter {
           redactSecretsKeepingUnscanned(this.#hooks.redactModelText(forNextAgent.slice(0, INPUT_LIMITS.messageText))),
           this.#hooks.routineDeliveryBehindTurn(senderAgentId, params.turnId),
         );
+      if (outcome === "repeated") return openBotToolFailure(QUIET_REPEAT_NOTE);
       if (
         outcome === "quiet" &&
         this.#mailbox
