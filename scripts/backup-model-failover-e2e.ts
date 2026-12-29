@@ -691,7 +691,11 @@ function execute(thread, params, reply) {
       };
       return release();
     }
-    const answeredThen = /answered-then-(capacity|rate-limit)/.exec(current)?.[1];
+    if (current.includes("acknowledge-first")) {
+      item({ type: "agentMessage", id: randomUUID(), phase: "final_answer", text: "Understood. I will do it now." });
+      return finish("completed");
+    }
+    const answeredThen = current.includes("Your last turn only acknowledged it") ? "capacity" : /answered-then-(capacity|rate-limit)/.exec(current)?.[1];
     if (answeredThen) {
       const stop = () => {
         if (!fs.existsSync(${JSON.stringify(heldTurnFile)})) return setTimeout(stop, 25);
@@ -2509,6 +2513,57 @@ try {
         return { request: "completed", replies: replies().length, status: ended.status, alert: alert?.body ?? null };
       },
     );
+
+  await check(
+    "a hand-off of a continued request with only acknowledgements keeps the failure notification",
+    async () => {
+      await rm(heldTurnFile, { force: true });
+      await restart();
+      const requester = await createCodex("Requester continued");
+      const askTeammate = codexTools;
+      assert.ok(askTeammate, "The requester ran a turn.");
+      const responder = await createCodex("Responder continued", automaticBackups);
+      const since = events.length;
+      const { deliveries } = await askTeammate("send_message", {
+        recipientAgentIds: [responder.id],
+        text: "acknowledge-first: write the report.",
+        expectsReply: true,
+      });
+      const requestId = deliveries[0]?.id;
+      assert.ok(requestId, "The request has a delivery.");
+      const request = await waitFor("the request to continue", () => {
+        const continued = readJsonLines<CodexTurn>(codexLog).findLast(({ input }) =>
+          input.includes("Your last turn only acknowledged it"),
+        );
+        const delivery = mailbox.getDelivery(requestId)?.delivery;
+        return continued && delivery?.status === "running" && delivery.turnId === continued.turnId && delivery;
+      });
+      const answer = codexTools;
+      assert.ok(answer, "The continued turn has tools.");
+      await answer(
+        "send_message",
+        {
+          recipientAgentIds: [requester.id],
+          text: "Understood. I will do it now.",
+          replyToMessageId: request.messageId,
+          expectsReply: false,
+        },
+        true,
+      );
+      writeFileSync(heldTurnFile, "release");
+      const ended = await waitFor("the continued turn to stop", () =>
+        events
+          .slice(since)
+          .find(
+            (event) => event.type === "turn-completed" && event.agentId === responder.id && event.status === "failed",
+          ),
+      );
+      const alert = notificationForAgentEvent(ended, service.listAgents(), translateFor("en"), "all");
+      assert.equal(alert?.body, translateFor("en")("notification.failed"), "A note of OpenBot is not a result.");
+      const notes = service.listQueue(requester.id).deliveries.map(({ text }) => text.split("\n")[0]);
+      return { alert: alert.body, notes };
+    },
+  );
 
   await check("a hand-off after a thank-you for a teammate's result keeps the failure notification", async () => {
     await rm(heldTurnFile, { force: true });

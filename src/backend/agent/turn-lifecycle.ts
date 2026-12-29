@@ -6300,6 +6300,12 @@ export class TurnLifecycle {
         openDeliveries.length > 0 &&
         (!channelTask || (yield* this.#channelsKeepDeliveries(openDeliveries, true)));
       const answeredOnly = movesToBackup && openDeliveries.length === 0;
+      const sentFinalResults =
+        answeredOnly &&
+        deliveries.every(
+          ({ delivery }) =>
+            isTeammateRequest(delivery) && this.#mailbox.hasFinalResultFrom(agentId, delivery.messageId),
+        );
       const mayRunHere =
         !movesToBackup &&
         (mayRunAgain || (failedOnProvider && tokenRefused)) &&
@@ -7280,14 +7286,7 @@ export class TurnLifecycle {
         !turnShowsResult &&
         selfStartedTurn(running, deliveries) &&
         !(laneTaskId !== null && this.#hooks.startedThread(agentId, laneTaskId));
-      const answeredBeforeHandOff =
-        ownLane &&
-        answeredOnly &&
-        failover?.movesToBackup &&
-        deliveries.every(
-          ({ delivery }) =>
-            isTeammateRequest(delivery) && this.#mailbox.hasFinalResultFrom(agentId, delivery.messageId),
-        );
+      const answeredBeforeHandOff = ownLane && sentFinalResults && failover?.movesToBackup;
       this.#noteGreetingTurn(
         turnId,
         deliveries.map(({ delivery }) => delivery.id),
