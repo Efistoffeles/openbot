@@ -1722,6 +1722,18 @@ async function signInChangesWhileStopped() {
         ownState() === "connected" && back.every((answer) => answer.includes(SONNET)),
         { state: ownState(), back },
       );
+      if (added) continue;
+
+      writeSignIn("");
+      await runCauseEffect(service.agents.restartProvider("claude"));
+      await waitFor("Claude to need a sign-in", () => service.claude()?.state === "sign-in-required");
+      writeSignIn(`rt-restarted-${name}`);
+      const restarted = await listModels();
+      pass(
+        `${name}: list_models finds the sign-in that returns after a start with no sign-in`,
+        ownState() === "connected" && restarted.every((answer) => answer.includes(SONNET)),
+        { state: ownState(), restarted },
+      );
     } finally {
       await service.close();
       await rm(servedFile, { force: true });

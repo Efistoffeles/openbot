@@ -2577,9 +2577,7 @@ export class ProviderRuntime implements ProviderPort {
   ) {
     let read = this.#signInReads.get(provider);
     if (!read) {
-      const cli = this.#cli.get(provider);
-      if (!cli) return;
-      read = yield* this.#followStoppedSignIn(provider, cli).pipe(Effect.forkIn(this.#scope));
+      read = yield* this.#followStoppedSignIn(provider).pipe(Effect.forkIn(this.#scope));
       this.#signInReads.set(provider, read);
     }
     yield* Fiber.await(read);
@@ -2589,12 +2587,14 @@ export class ProviderRuntime implements ProviderPort {
   readonly #followStoppedSignIn = Effect.fn("ProviderRuntime.followStoppedSignIn")(function* (
     this: ProviderRuntime,
     provider: AgentProvider,
-    cli: AgentCliInfo,
   ) {
     const result = yield* Effect.result(
-      this.#withShortLivedClient(provider, cli, (client) =>
-        client.request("account/read", { refreshToken: false }, accountReadDecoder(provider)),
-      ),
+      Effect.gen({ self: this }, function* () {
+        const cli = this.#cli.get(provider) ?? (yield* this.#resolveProviderCli(provider, { wake: true }));
+        return yield* this.#withShortLivedClient(provider, cli, (client) =>
+          client.request("account/read", { refreshToken: false }, accountReadDecoder(provider)),
+        );
+      }),
     );
     if (Result.isFailure(result)) {
       logger.warn("The sign-in of a stopped provider was not read.", { provider });
@@ -2613,7 +2613,7 @@ export class ProviderRuntime implements ProviderPort {
     this.#setStatus({
       providers: updateProviderStatus(this.#status.providers, provider, {
         state: "available",
-        version: cli.version,
+        version: this.#cli.get(provider)?.version ?? null,
         message: null,
         email: null,
       }),
