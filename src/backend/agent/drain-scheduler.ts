@@ -1434,10 +1434,11 @@ export class DrainScheduler {
         ? []
         : this.#mailbox.retriedMessagesToStartWith(delivery.id).filter((item) => !this.#runsInOwnSession(item));
     const retriedIds = new Set(retried.map((item) => item.delivery.id));
-    const waiting = this.#mailbox.startsAlone(delivery.id)
+    const startsAlone = (id: string) => this.#mailbox.startsAlone(id) || this.#routines.answersWorkflowStep(id);
+    const waiting = startsAlone(delivery.id)
       ? []
       : [...replies, ...laterMessages].filter(
-          (item) => !retriedIds.has(item.delivery.id) && !this.#mailbox.startsAlone(item.delivery.id),
+          (item) => !retriedIds.has(item.delivery.id) && !startsAlone(item.delivery.id),
         );
     const companions = [...retried, ...waiting].sort(
       (left, right) => (left.delivery.position ?? 0) - (right.delivery.position ?? 0),
@@ -1762,6 +1763,7 @@ export class DrainScheduler {
               sender: this.#mailbox.senderMember(item.delivery.messageId),
               senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               closedQuestions: this.#hooks.closedQuestions(item.delivery.id),
+              answeredWorkflowStep: this.#routines.answeredWorkflowStep(item.delivery.id),
               chatGuidance:
                 mainLane && index === openThreadsItem && !item.resumeAfterUsageLimit
                   ? this.#hooks.chatGuidance

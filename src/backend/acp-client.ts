@@ -370,6 +370,8 @@ const ACP_REPEATED_STEP_CYCLE = 3;
 
 const ACP_REPEATED_TEXT_MIN_LENGTH = 40;
 
+const ACP_CODE_MODE_TOOL = "execute";
+
 const ACP_WAITING_TOOL = /(?:^|[^a-z])(?:sleep|wait|waiting|poll|polling|status)(?:[^a-z]|$)/iu;
 
 const ACP_WAITING_COMMAND = /(?:^|[^a-z])(?:sleep|wait|poll)(?:[^a-z]|$)/iu;
@@ -465,6 +467,12 @@ interface AcpStep {
 
 type AcpTextKind = "thought" | "commentary";
 
+interface AcpToolFailures {
+  readonly name: string;
+  readonly callIds: readonly string[];
+  readonly checkAt: number;
+}
+
 interface HeldCommand {
   quiet: boolean;
   startedAt: number;
@@ -538,6 +546,7 @@ interface AcpTurn {
   endedStepIds: Set<string>;
   stepsCountedAtCall: Map<string, number>;
   repeatedTexts: Map<AcpTextKind, { key: string; count: number }>;
+  toolFailures: AcpToolFailures | null;
   quietNoUpdate: boolean;
   stopped: boolean;
   readonly stop: AbortController;
@@ -937,6 +946,7 @@ export interface AcpProviderOptions {
   providerKeyStored?: (provider: string, cwd: string) => boolean;
   providerRefusal?: (sessionId: string, cwd: string) => AcpProviderRefusal | null;
   truncatedReplyTokens?: (sessionId: string) => number | null;
+  failedReplies?: (sessionId: string, callIds: readonly string[], sinceMs: number) => number | null;
   storedTurnUsage?: (sessionId: string, sinceMs: number) => AcpStoredTurnUsage | null;
   storedSessionTotals?: (sessionId: string) => AcpSessionTotals | null;
   savedKeyShadowed?: () => boolean;
@@ -4338,6 +4348,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       endedStepIds: new Set(),
       stepsCountedAtCall: new Map(),
       repeatedTexts: new Map(),
+      toolFailures: null,
       quietNoUpdate: false,
       stopped: false,
       stop: new AbortController(),
@@ -7135,6 +7146,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     if (!failed && waitsOrPolls(step)) {
       turn.recentSteps = [];
       turn.repeatedTexts.clear();
+      turn.toolFailures = null;
       return;
     }
     const output = JSON.stringify(step.error ?? step.result ?? content ?? null);
@@ -7145,8 +7157,19 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     turn.recentSteps = [...turn.recentSteps, { key, output, failed, order: turn.countedSteps }].slice(
       -ACP_REPEATED_STEPS * ACP_REPEATED_STEP_CYCLE,
     );
-    const repeated = repeatsSteps(turn.recentSteps);
+    turn.toolFailures = nextToolFailures(turn.toolFailures, id, step, failed);
+    const repeated =
+      repeatsSteps(turn.recentSteps) ?? (this.#keepsFailingTool(thread, turn) ? "error.agent.toolLoopStopped" : null);
     if (repeated) this.#stopRepeatingTurn(thread, turn, repeated);
+  }
+
+  #keepsFailingTool(thread: AcpThread, turn: AcpTurn): boolean {
+    const failures = turn.toolFailures;
+    if (!failures || failures.callIds.length < failures.checkAt) return false;
+    const turnStart = Math.floor(turn.startedAt * 1_000);
+    const replies = this.options.failedReplies?.(thread.id, failures.callIds, turnStart) ?? 0;
+    turn.toolFailures = { ...failures, checkAt: failures.callIds.length + ACP_REPEATED_STEPS - replies };
+    return replies >= ACP_REPEATED_STEPS;
   }
 
   #countRepeatedText(thread: AcpThread, turn: AcpTurn, kind: AcpTextKind, text: string): void {
@@ -7857,6 +7880,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       turn.waitingOnUser += 1;
       turn.recentSteps = [];
       turn.repeatedTexts.clear();
+      turn.toolFailures = null;
       return request;
     }).pipe(
       Effect.ensuring(
@@ -9007,6 +9031,19 @@ function waitsOrPolls(step: ThreadItem): boolean {
 function calledBeforeSameStepEnded(turn: AcpTurn, id: string, key: string): boolean {
   const countedAtCall = turn.stepsCountedAtCall.get(id) ?? turn.countedSteps;
   return turn.recentSteps.some((recent) => recent.key === key && recent.order > countedAtCall);
+}
+
+function nextToolFailures(
+  previous: AcpToolFailures | null,
+  id: string,
+  step: ThreadItem,
+  failed: boolean,
+): AcpToolFailures | null {
+  const name = isString(step.name) ? step.name : null;
+  if (!failed || name === null || step.toolKind === "execute" || name === ACP_CODE_MODE_TOOL || waitsOrPolls(step))
+    return null;
+  if (previous?.name !== name) return { name, callIds: [id], checkAt: ACP_REPEATED_STEPS };
+  return { ...previous, callIds: [...previous.callIds, id] };
 }
 
 function repeatsCycle(steps: readonly AcpStep[], period: number): boolean {
