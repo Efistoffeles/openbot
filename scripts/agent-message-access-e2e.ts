@@ -1029,15 +1029,18 @@ async function checkReplyReceipt() {
   }
 
   const shownToSender = new Map<string, string | undefined>();
+  const shownTexts = new Set<string>();
   const recordShown = (event: AgentEvent) => {
     const messages =
-      event.type === "conversation"
+      event.type === "conversation" || event.type === "agent-task-conversation"
         ? event.snapshot.messages
         : event.type === "conversation-page"
           ? event.page.messages
           : [];
-    for (const { exchange } of messages)
+    for (const { exchange, text } of messages) {
+      shownTexts.add(text);
       if (exchange?.direction === "outgoing") shownToSender.set(exchange.messageId, exchange.deliveries[0]?.status);
+    }
   };
   agents.on("event", recordShown);
   const read = database.deletedConversationMessageIds;
@@ -1142,6 +1145,25 @@ async function checkReplyReceipt() {
         replies().some((item) => item.text === text && item.turnId === active.turnId && item.status === "completed"),
       );
     }
+
+    const plan = { ...JSON.parse(readFileSync(planFile, "utf8")), "receipt-thread": ["steer", "release"] };
+    writeFileSync(planFile, JSON.stringify(plan));
+    const { id: taskId } = await runCauseEffect(
+      agents.startTask({ agentId: recipient, text: "STEP:receipt-thread" }, PERSON),
+    );
+    const threadTurn = await waitFor("the thread to start work", () => agents.readTask(recipient, taskId).activeTurnId);
+    const addition = "Add the prices to the thread.";
+    failRefreshes(recipient, 1, () =>
+      mailbox
+        .findDeliveriesByTurn(recipient, threadTurn)
+        .some(({ delivery }) => delivery.text === addition && delivery.status === "running"),
+    );
+    await runCauseEffect(agents.sendMessage({ agentId: recipient, taskId, text: addition }, PERSON));
+    await waitFor("the message to join the thread", () => failuresLeft === 0);
+    await waitFor("the thread to show the message", () => shownTexts.has(addition), 3_000);
+    pass("A failed main chat refresh does not hide a message that joined a thread", true);
+    await writeFile(`${releasePrefix}receipt-thread-1`, "");
+    await waitFor("the thread to finish", () => agents.readTask(recipient, taskId).activeTurnId === null);
   } finally {
     agents.off("event", recordShown);
     database.deletedConversationMessageIds = read;

@@ -456,7 +456,7 @@ export class QueueControls {
       yield* this.#mailbox.markRunning(input.deliveryId, turnId).pipe(toQueueOperationFailed);
       yield* this.#drain.withdrawLimitWaitNotes(input.deliveryId, agent.id);
     }
-    yield* queueStep(() => {
+    this.#mailboxSync.refreshOrRetry(() => {
       const current = liveSnapshot();
       if (
         joinedTurn &&
@@ -467,13 +467,11 @@ export class QueueControls {
         this.#mailboxSync.syncDeliveryMessage(current, input.deliveryId);
       }
       this.#mailboxSync.syncMailboxMessages(current);
-      this.#mailboxSync.emitQueue(agent.id);
+      this.#mailboxSync.emitQueueOrRetry(agent.id);
       if (joinedTurn)
         this.#conversation.emitConversation(current, "queue.message-steered", { deliveryId: input.deliveryId });
       else this.#conversation.emitConversation(current);
-    }).pipe(
-      Effect.catch((failure) => Effect.sync(() => this.#mailboxSync.retryFailedRefresh(agent.id, failure.cause))),
-    );
+    });
   }, Effect.uninterruptible);
 }
 

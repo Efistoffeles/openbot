@@ -6414,17 +6414,11 @@ export class OpenBotToolRouter {
         started?.status === "started" ? { thread: { taskId: started.taskId, note: TEAMMATE_THREAD_NOTE } } : {};
       if (repeated) return openBotToolResult({ ...receipt, ...thread });
       const deliveries = yield* this.#steerDeliveries(receipt.deliveries);
-      const refresh = yield* Effect.result(
-        toolStep(() => {
-          const snapshot = this.#conversation.ensureSnapshot(senderAgentId, params.threadId);
-          this.#mailboxSync.syncMailboxMessages(snapshot);
-          this.#conversation.emitConversation(snapshot);
-        }),
-      );
-      if (Result.isFailure(refresh))
-        logger.warn("The sender's chat could not be updated after the message was queued.", {
-          error: toLogValue(refresh.failure.cause),
-        });
+      this.#mailboxSync.refreshOrRetry(() => {
+        const snapshot = this.#conversation.ensureSnapshot(senderAgentId, params.threadId);
+        this.#mailboxSync.syncMailboxMessages(snapshot);
+        this.#conversation.emitConversation(snapshot);
+      });
       return openBotToolResult({
         ...receipt,
         deliveries,

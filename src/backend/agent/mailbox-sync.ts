@@ -345,13 +345,22 @@ export class MailboxSync {
     try {
       this.emitQueue(agentId);
     } catch (error) {
-      this.retryFailedRefresh(agentId, error);
+      logFailedRefresh(error);
+      this.retryDeliveryReconciliation(agentId);
     }
   }
 
-  retryFailedRefresh(agentId: string, error: unknown): void {
-    logger.warn("A chat could not be updated after a saved queue change.", { error: toLogValue(error) });
-    this.retryDeliveryReconciliation(agentId);
+  refreshOrRetry(refresh: () => void): void {
+    try {
+      refresh();
+    } catch (error) {
+      logFailedRefresh(error);
+      try {
+        refresh();
+      } catch (retryError) {
+        logFailedRefresh(retryError);
+      }
+    }
   }
 
   retryDeliveryReconciliation(agentId: string, turnId?: string, deliveryIds: readonly string[] = []): void {
@@ -384,6 +393,10 @@ export class MailboxSync {
       );
     });
   }
+}
+
+function logFailedRefresh(error: unknown): void {
+  logger.warn("A chat could not be updated after a saved queue change.", { error: toLogValue(error) });
 }
 
 function keepPlacedTime(placed: ConversationMessage, mailboxMessage: ConversationMessage): ConversationMessage {
