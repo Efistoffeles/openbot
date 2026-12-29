@@ -2523,6 +2523,8 @@ function withoutTurnContextParams(params: unknown): DynamicRecord {
     memoryApp: _memoryApp,
     sectionTeammates: _section,
     savedLogins: _logins,
+    instructionsFile: _instructionsFile,
+    agentContext: _agentContext,
     turnStyleReminder: _style,
     ...rest
   } = params;

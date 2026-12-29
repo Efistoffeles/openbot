@@ -344,7 +344,9 @@ export class QueueControls {
         publicThreadId !== null &&
         this.#hooks.asksUserInTurn(agent.id, publicThreadId, turnId, context.delivery.messageId)
       );
+    const turnHasUserMessage = turnDeliveries.some(({ delivery }) => delivery.sender.kind === "user");
     const forgottenWaits =
+      !turnHasUserMessage &&
       context.delivery.sender.kind === "user" &&
       !isSlashCommand(context.delivery.text) &&
       this.#mailbox.messagingOrigin(input.deliveryId) === null
@@ -407,17 +409,18 @@ export class QueueControls {
               personInMcpTask: personWritesInMcpTask(this.#mailbox, context.delivery),
               spoken: this.#hooks.spoken(input.deliveryId),
               fromChrome: this.#hooks.fromChrome(input.deliveryId),
-              appChrome: this.#hooks.appChrome(agent.id, publicThreadId, [
-                ...this.#mailbox.findDeliveriesByTurn(agent.id, turnId),
-                context,
-              ]),
+              appChrome: turnHasUserMessage
+                ? false
+                : this.#hooks.appChrome(agent.id, publicThreadId, [...turnDeliveries, context]),
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(agent.provider),
               provider: agent.provider,
-              sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(context.delivery.messageId)?.id),
               sender: this.#mailbox.senderMember(context.delivery.messageId),
               senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(context.delivery.messageId)?.id),
               closedQuestions: this.#hooks.closedQuestions(input.deliveryId),
-              chatGuidance: !routineTurn && publicThreadId === agent.threadId ? this.#hooks.chatGuidance : undefined,
+              chatGuidance:
+                !turnHasUserMessage && !routineTurn && publicThreadId === agent.threadId
+                  ? this.#hooks.chatGuidance
+                  : undefined,
               steerFramedAsUser: provider === "claude",
               steersQuietTurn,
               pastedTexts,

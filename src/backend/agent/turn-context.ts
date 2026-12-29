@@ -26,7 +26,8 @@ export class TurnContext {
   >();
   readonly #savedLogins = new Map<string, { current: boolean; delivered: boolean | undefined }>();
   readonly #agentContexts = new Map<string, { current: string; delivered: string | undefined }>();
-  readonly #styleReminders = new Set<string>();
+  readonly #styleReminders = new Map<string, boolean>();
+  readonly #sharedComputers = new Map<string, string>();
   readonly #memoryMoved = new Map<string, string>();
   readonly #stopNotes = new Map<string, string>();
   readonly #compacted = new Set<string>();
@@ -35,8 +36,9 @@ export class TurnContext {
   readonly #userLanguageSamples = new Map<string, string>();
 
   set(threadId: string, params: unknown, resume: boolean): void {
-    if (isDynamicRecord(params) && params.turnStyleReminder === true) this.#styleReminders.add(threadId);
-    else this.#styleReminders.delete(threadId);
+    if (isDynamicRecord(params) && params.turnStyleReminder === true) {
+      if (!this.#styleReminders.has(threadId)) this.#styleReminders.set(threadId, false);
+    } else this.#styleReminders.delete(threadId);
     const current = readMemoryContext(params);
     if (current) {
       const memory = this.#memories.get(threadId);
@@ -89,6 +91,17 @@ export class TurnContext {
     const file = this.#instructionsFiles.get(threadId);
     const logins = this.#savedLogins.get(threadId);
     const context = this.#agentContexts.get(threadId);
+    const sharedComputers =
+      !command && isDynamicRecord(params) && isString(params.openBotSharedComputers)
+        ? params.openBotSharedComputers
+        : undefined;
+    const sharedComputersBlock =
+      sharedComputers !== undefined && sharedComputers !== this.#sharedComputers.get(threadId)
+        ? sharedComputers.length > 0
+          ? sharedComputers
+          : null
+        : null;
+    if (sharedComputers !== undefined) this.#sharedComputers.set(threadId, sharedComputers);
     const blocks = command
       ? []
       : [
@@ -99,7 +112,8 @@ export class TurnContext {
           teammates ? sectionTeammatesUpdate(teammates.delivered, teammates.current) : null,
           file ? instructionsFileUpdate(file.delivered, file.current) : null,
           logins ? savedLoginsUpdate(logins.delivered, logins.current) : null,
-          this.#styleReminders.has(threadId) ? NATURAL_TURN_REMINDER : null,
+          sharedComputersBlock,
+          this.#styleReminders.get(threadId) === false ? NATURAL_TURN_REMINDER : null,
           this.#compacted.has(threadId) ? compactionLanguageReminder(this.#userLanguageSamples.get(threadId)) : null,
           isDynamicRecord(params) && isString(params.openBotApiReference) ? params.openBotApiReference : null,
           isDynamicRecord(params) && isString(params.openBotLocalTime) ? params.openBotLocalTime : null,
@@ -114,6 +128,7 @@ export class TurnContext {
     if (file) file.delivered = command ? undefined : file.current;
     if (logins) logins.delivered = command ? undefined : logins.current;
     if (context) context.delivered = command ? undefined : context.current;
+    if (this.#styleReminders.has(threadId)) this.#styleReminders.set(threadId, !command);
     return blocks;
   }
 
@@ -128,6 +143,8 @@ export class TurnContext {
     if (logins) logins.delivered = undefined;
     const context = this.#agentContexts.get(threadId);
     if (context) context.delivered = undefined;
+    if (this.#styleReminders.has(threadId)) this.#styleReminders.set(threadId, false);
+    this.#sharedComputers.delete(threadId);
     if (this.#reminded.delete(threadId)) this.#compacted.add(threadId);
   }
 
@@ -171,6 +188,7 @@ export class TurnContext {
     this.#savedLogins.delete(threadId);
     this.#agentContexts.delete(threadId);
     this.#styleReminders.delete(threadId);
+    this.#sharedComputers.delete(threadId);
     this.#memoryMoved.delete(threadId);
     this.#stopNotes.delete(threadId);
     this.#compacted.delete(threadId);

@@ -107,11 +107,12 @@ const SHOWN_MESSAGES = 6;
 const FULL_SHOWN_MESSAGES = 30;
 const MESSAGE_CHARS = 4_000;
 const FULL_MESSAGE_CHARS = 20_000;
-const READ_CHARS = 40_000;
-const FULL_READ_CHARS = 100_000;
+const READ_CHARS = 24_000;
+const FULL_READ_CHARS = 48_000;
 const HTML_READ_CHARS = 20_000;
-const FULL_HTML_READ_CHARS = 50_000;
+const FULL_HTML_READ_CHARS = 24_000;
 const OLDER_CHARS = 160;
+const OLDER_SUMMARIES_MAX = 40;
 const PREVIEW_CHARS = 160;
 const SEND_TEXT = 6_000;
 const SAVED_FILES = 10;
@@ -1237,14 +1238,16 @@ function conversationView(
       ...(pictures > 0 ? { pictures } : {}),
     };
   });
+  const shownOlder = older.length > OLDER_SUMMARIES_MAX ? older.slice(-OLDER_SUMMARIES_MAX) : older;
   return {
-    ...(older.length > 0
+    ...(shownOlder.length > 0
       ? {
-          older: older.map((message) => ({
+          older: shownOlder.map((message) => ({
             from: personText(message.from),
             at: shortTime(message.at),
             start: oneLine(newText(plainText(message)), OLDER_CHARS),
           })),
+          ...(older.length > OLDER_SUMMARIES_MAX ? { olderOmitted: older.length - OLDER_SUMMARIES_MAX } : {}),
         }
       : {}),
     messages: shown,

@@ -13,6 +13,7 @@ import { GITHUB_SKILL_ID_MAX_LENGTH, isFolderSkill } from "@openbot/contracts/ip
 import { sourceText } from "@openbot/i18n/source";
 import { Effect, Result } from "effect";
 import { z } from "zod";
+import { splitsSurrogatePair } from "../model-text-limit";
 import type { ToolApprovalDecision } from "./attention-registry";
 import { ToolOperationFailed, toolStep } from "./tool-operation";
 
@@ -148,6 +149,20 @@ function skillToolSummary(skill: MarketplaceSkillDetail) {
 }
 
 const LISTED_SKILL_FILES = 200;
+const SKILL_INSTRUCTIONS_MAX_CHARS = 32_000;
+const SKILL_INSTRUCTIONS_HEAD_CHARS = 24_000;
+const SKILL_INSTRUCTIONS_TAIL_CHARS = 8_000;
+
+function capSkillInstructions(instructions: string): string {
+  if (instructions.length <= SKILL_INSTRUCTIONS_MAX_CHARS) return instructions;
+  const headEnd = splitsSurrogatePair(instructions, SKILL_INSTRUCTIONS_HEAD_CHARS)
+    ? SKILL_INSTRUCTIONS_HEAD_CHARS - 1
+    : SKILL_INSTRUCTIONS_HEAD_CHARS;
+  const rawTailStart = instructions.length - SKILL_INSTRUCTIONS_TAIL_CHARS;
+  const tailStart = splitsSurrogatePair(instructions, rawTailStart) ? rawTailStart + 1 : rawTailStart;
+  const omitted = tailStart - headEnd;
+  return `${instructions.slice(0, headEnd)}\n...[truncated ${omitted} chars]...\n${instructions.slice(tailStart)}`;
+}
 
 function staleOwnFolderNotice(revision: number, source: string, { older, changed }: StaleOwnFolders): string | null {
   const folders = [...older, ...changed];
@@ -182,7 +197,7 @@ function skillToolDetail(skill: MarketplaceSkillDetail) {
     ...skillToolSummary(skill),
     files: skill.files.slice(0, LISTED_SKILL_FILES),
     ...(skill.files.length > LISTED_SKILL_FILES ? { moreFiles: skill.files.length - LISTED_SKILL_FILES } : {}),
-    instructions: skill.instructions,
+    instructions: capSkillInstructions(skill.instructions),
     ...(skill.examplePrompt ? { examplePrompt: skill.examplePrompt } : {}),
   };
 }

@@ -45,7 +45,7 @@ import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, redactText } from "@openbot/logging";
 import { classifyFailure } from "@openbot/telemetry";
 import { USER_ERROR_MESSAGE_LIMIT } from "@openbot/user-errors";
-import { Deferred, Effect, Exit, Fiber, Option, Schema, Scope, Semaphore } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Result, Schema, Scope, Semaphore } from "effect";
 import { z } from "zod";
 import { UsageReadFailed } from "./agent/account-usage";
 import { advertisedZodShape } from "./agent/advertised-json-schema";
@@ -249,7 +249,6 @@ import { TURN_SILENCE_NOTICE_MS, type TurnSilence, turnSilenceSince } from "./tu
 
 const execFileAsync = promisify(execFile);
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-const CLAUDE_MEDIUM_EFFORT_MODELS: ReadonlySet<string> = new Set(["claude-opus-5-6", "claude-sonnet-5-6"]);
 const CLAUDE_THINKING_UPDATE_MODELS = /claude-(?:(?:fable|mythos)-5|(?:opus|sonnet)-5-[56])(?!\d)/u;
 const CLAUDE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
 type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number];
@@ -286,19 +285,7 @@ export const CLAUDE_UNFIT_SKILLS = [
   "update-config",
   "workflow-authoring",
 ];
-const CLAUDE_NAME_ONLY_SKILLS = [
-  "batch",
-  "claude-api",
-  "code-review",
-  "dataviz",
-  "debug",
-  "init",
-  "run",
-  "run-skill-generator",
-  "security-review",
-  "simplify",
-  "verify",
-];
+const CLAUDE_NAME_ONLY_SKILLS = ["batch", "dataviz", "init", "run", "run-skill-generator"];
 const claudeFlagSettings = Effect.fn("claudeFlagSettings")(function* (
   userSettings: DynamicRecord,
   configDirectory: string,
@@ -343,7 +330,7 @@ const claudeFlagSettings = Effect.fn("claudeFlagSettings")(function* (
       ]
     : [];
   const env = {
-    ...(firstPartyApi && isClaudeAutoToolSearch(environmentValue("ENABLE_TOOL_SEARCH"))
+    ...(firstPartyApi && shouldEnableClaudeToolSearch(environmentValue("ENABLE_TOOL_SEARCH"))
       ? { ENABLE_TOOL_SEARCH: "true" }
       : {}),
     ...(usesToolFilter ? claudeLoopbackBypass(environmentValue) : {}),
@@ -399,6 +386,11 @@ const CLAUDE_OTHER_API_VARIABLES = [
   "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
   "CLAUDE_CODE_USE_MANTLE",
 ];
+
+function shouldEnableClaudeToolSearch(value: string | undefined): boolean {
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed === "" || isClaudeAutoToolSearch(trimmed);
+}
 
 function isClaudeAutoToolSearch(value: string | undefined): boolean {
   if (value === "auto") return true;
@@ -700,9 +692,13 @@ function claudeHookPartEnd(text: string): number {
 
 const AUTH_STATUS_TIMEOUT_MS = 20_000;
 
-const CLAUDE_THREAD_IDLE_RELEASE_MS = 5 * 60_000;
+const CLAUDE_THREAD_IDLE_RELEASE_MS = 15 * 60_000;
 
-const CLAUDE_IDLE_THREAD_LIMIT = 1;
+const CLAUDE_ONE_HOUR_CACHE_TTL_MS = 60 * 60_000;
+
+const CLAUDE_ONE_HOUR_CACHE_IDLE_RELEASE_MS = 55 * 60_000;
+
+const CLAUDE_IDLE_THREAD_LIMIT = 4;
 
 const CLAUDE_BACKGROUND_QUIET_RELEASE_MS = 30 * 60_000;
 
@@ -712,7 +708,7 @@ const CLAUDE_STEER_CANCEL_MS = 2_000;
 
 const CLAUDE_MCP_START_WAIT_MS = 30_000;
 
-const CLAUDE_MCP_FIRST_MESSAGE_WAIT_MS = 5_000;
+const CLAUDE_MCP_FIRST_MESSAGE_WAIT_MS = 10_000;
 
 const CLAUDE_MCP_PENDING_POLL_MS = 5_000;
 
@@ -1105,6 +1101,13 @@ interface ClaudeStreamMessage {
   suggestion?: unknown;
 }
 
+type ClaudeFlagSettingsPatch = {
+  effortLevel?: ClaudeEffort | null;
+  fastMode?: boolean;
+  promptSuggestionEnabled?: false | null;
+  env?: Record<string, string>;
+};
+
 interface ClaudeQuery extends AsyncIterable<ClaudeStreamMessage> {
   interrupt(options?: { cancelQueued?: boolean }): Promise<unknown>;
   cancelAsyncMessage?(messageUuid: string): Promise<unknown>;
@@ -1119,12 +1122,7 @@ interface ClaudeQuery extends AsyncIterable<ClaudeStreamMessage> {
   setMcpServers?(servers: NonNullable<Options["mcpServers"]>): Promise<{ errors: Record<string, string> }>;
   setModel(model?: string): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
-  applyFlagSettings(settings: {
-    effortLevel?: ClaudeEffort | null;
-    fastMode?: boolean;
-    promptSuggestionEnabled?: false | null;
-    env?: Record<string, string>;
-  }): Promise<void>;
+  applyFlagSettings(settings: ClaudeFlagSettingsPatch): Promise<void>;
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(options?: { skipBehaviors?: boolean }): Promise<unknown>;
   close(): void;
 }
@@ -1810,6 +1808,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     const runtime = this.#threads.get(threadId);
     if (!runtime || runtime.activeTurn) return;
     if (lost.joinsNextTurn && !this.#lostWork.delete(threadId)) return;
+    yield* this.#disablePromptSuggestions(runtime);
     runtime.endedTaskTurns = [...runtime.endedTaskTurns, ...lost.work.origins];
     const turnId = randomUUID();
     const turn = this.#beginTurn(runtime, turnId, true);
@@ -2330,9 +2329,8 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
         ];
         const supportedReasoningEfforts =
           discoveredReasoningEfforts.length > 0 ? discoveredReasoningEfforts : ["medium" as const];
-        const preferredEffort = CLAUDE_MEDIUM_EFFORT_MODELS.has(claudeModelKey(id)) ? "medium" : "high";
-        const defaultReasoningEffort = supportedReasoningEfforts.includes(preferredEffort)
-          ? preferredEffort
+        const defaultReasoningEffort = supportedReasoningEfforts.includes("high")
+          ? "high"
           : (supportedReasoningEfforts[0] ?? "medium");
         effortCapabilities.set(
           id,
@@ -2942,9 +2940,11 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
           config.excludedInstructionFiles,
           toolFilters.length > 0,
         );
+    const initialPromptSuggestions = suggestsPrompts(config) ? this.#promptSuggestions() : undefined;
     const openBotFlagEnvironment = { ...openBotSettings.env, ...pinnedSettings.env };
     const flagSettings: Settings = {
       ...openBotSettings,
+      ...(initialPromptSuggestions === false ? { promptSuggestionEnabled: false } : {}),
       ...(openBotSettings.env || pinnedSettings.env ? { env: openBotFlagEnvironment } : {}),
     };
     const sandbox = config.workspaceOnly
@@ -2960,6 +2960,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
               {
                 ...signInSettings,
                 ...openBotSettings,
+                ...(initialPromptSuggestions === false ? { promptSuggestionEnabled: false } : {}),
                 env: { ...signInSettings.env, ...openBotFlagEnvironment },
                 ...(sandbox ? { sandbox } : {}),
               },
@@ -3062,7 +3063,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       mcpServers,
       env: {
         ...withClaudeClientLabels(cliEnvironment),
-        ...(handoff ? claudeMcpStartupEnvironment(cliEnvironment) : {}),
+        ...(handoff ? claudeMcpStartupEnvironment(cliEnvironment, resume) : {}),
         ...(config.shortPromptCache ? shortPromptCacheEnvironment(cliEnvironment) : {}),
         ...(config.promptCache ? {} : { DISABLE_PROMPT_CACHING: "1" }),
         CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
@@ -3330,56 +3331,120 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     return providerFailure(new MissingClaudeSessionError(threadId));
   }
 
-  readonly #applyFastMode = Effect.fn("ClaudeAgentClient.applyFastMode")(function* (
+  #planEffortPatch(
+    runtime: ThreadRuntime,
+    requestedEffort: string | null,
+    modelChanged: boolean,
+  ): { patch?: Pick<ClaudeFlagSettingsPatch, "effortLevel">; next: ClaudeEffort | undefined } {
+    const selectedEffort = requestedEffort ?? runtime.config.effort;
+    const appliedEffort = this.#resolveEffort(runtime.config.model, selectedEffort);
+    if (!appliedEffort) {
+      return runtime.appliedEffort !== undefined
+        ? { patch: { effortLevel: null }, next: undefined }
+        : { next: undefined };
+    }
+    return modelChanged || appliedEffort !== runtime.appliedEffort
+      ? { patch: { effortLevel: appliedEffort }, next: appliedEffort }
+      : { next: appliedEffort };
+  }
+
+  #planFastModePatch(
     runtime: ThreadRuntime,
     params: unknown,
-  ): Effect.fn.Return<void, ProviderClientOperationError> {
-    if (!isRecord(params) || !("serviceTier" in params)) return;
+  ): { patch: Pick<ClaudeFlagSettingsPatch, "fastMode">; next: boolean } | null {
+    if (!isRecord(params) || !("serviceTier" in params)) return null;
     const fastMode = params.serviceTier === CLAUDE_FAST_SERVICE_TIER;
-    if (fastMode === runtime.appliedFastMode) return;
-    yield* providerCall(() => runtime.query.applyFlagSettings({ fastMode }));
-    runtime.appliedFastMode = fastMode;
-  });
+    return fastMode === runtime.appliedFastMode ? null : { patch: { fastMode }, next: fastMode };
+  }
 
-  readonly #applyPromptSuggestions = Effect.fn("ClaudeAgentClient.applyPromptSuggestions")(function* (
-    this: ClaudeAgentClient,
+  #planPromptSuggestionsPatch(
     runtime: ThreadRuntime,
-    params: unknown,
-  ): Effect.fn.Return<void, ProviderClientOperationError> {
-    if (!suggestsPrompts(runtime.config)) return;
-    const enabled = this.#promptSuggestions() && isRecord(params) && params.promptSuggestions === true;
-    if (enabled === (runtime.appliedPromptSuggestions ?? true)) return;
-    const applied = yield* providerCall(() =>
-      runtime.query.applyFlagSettings({ promptSuggestionEnabled: enabled ? null : false }),
-    ).pipe(
-      Effect.as(true),
-      Effect.catch(() => Effect.succeed(false)),
-    );
-    if (applied) runtime.appliedPromptSuggestions = enabled;
-  });
+    enabled: boolean,
+  ): { patch: Pick<ClaudeFlagSettingsPatch, "promptSuggestionEnabled">; next: boolean } | null {
+    if (!suggestsPrompts(runtime.config)) return null;
+    if (enabled === (runtime.appliedPromptSuggestions ?? true)) return null;
+    return { patch: { promptSuggestionEnabled: enabled ? null : false }, next: enabled };
+  }
 
-  readonly #applyCompactWindow = Effect.fn("ClaudeAgentClient.applyCompactWindow")(function* (
+  #planCompactWindowPatch(
+    runtime: ThreadRuntime,
+  ): { patch: Pick<ClaudeFlagSettingsPatch, "env">; next: number } | null {
+    const compactWindow = this.#compactWindowOf(runtime.config);
+    if (compactWindow === null || compactWindow === runtime.appliedCompactWindow) return null;
+    return {
+      patch: { env: { ...runtime.flagEnvironment, ...compactWindowEnvironment(compactWindow) } },
+      next: compactWindow,
+    };
+  }
+
+  readonly #disablePromptSuggestions = Effect.fn("ClaudeAgentClient.disablePromptSuggestions")(function* (
     this: ClaudeAgentClient,
     runtime: ThreadRuntime,
   ): Effect.fn.Return<void> {
-    const compactWindow = this.#compactWindowOf(runtime.config);
-    if (compactWindow === null || compactWindow === runtime.appliedCompactWindow) return;
-    const env = { ...runtime.flagEnvironment, ...compactWindowEnvironment(compactWindow) };
-    const applied = yield* providerCall(() => runtime.query.applyFlagSettings({ env })).pipe(
+    const planned = this.#planPromptSuggestionsPatch(runtime, false);
+    if (!planned) return;
+    const applied = yield* providerCall(() => runtime.query.applyFlagSettings(planned.patch)).pipe(
       Effect.as(true),
-      Effect.catch((failure) =>
-        Effect.sync(() => {
+      Effect.catch(() => Effect.succeed(false)),
+    );
+    if (applied) runtime.appliedPromptSuggestions = planned.next;
+  });
+
+  readonly #applyTurnSettings = Effect.fn("ClaudeAgentClient.applyTurnSettings")(function* (
+    this: ClaudeAgentClient,
+    runtime: ThreadRuntime,
+    params: unknown,
+  ): Effect.fn.Return<void, ProviderClientOperationError> {
+    const requestedModel = getString(params, "model");
+    const requestedEffort = getString(params, "effort");
+    const modelChanged = yield* this.#applyModelSelection(runtime, requestedModel);
+    const effort = this.#planEffortPatch(runtime, requestedEffort, modelChanged);
+    const fastMode = this.#planFastModePatch(runtime, params);
+    const promptSuggestions = this.#planPromptSuggestionsPatch(
+      runtime,
+      this.#promptSuggestions() && isRecord(params) && params.promptSuggestions === true,
+    );
+    const compactWindow = this.#planCompactWindowPatch(runtime);
+
+    const requiredPatch: ClaudeFlagSettingsPatch = {
+      ...effort.patch,
+      ...fastMode?.patch,
+    };
+    const optionalPatch: ClaudeFlagSettingsPatch = {
+      ...promptSuggestions?.patch,
+      ...compactWindow?.patch,
+    };
+    const combinedPatch: ClaudeFlagSettingsPatch = { ...requiredPatch, ...optionalPatch };
+    const hasRequired = Object.keys(requiredPatch).length > 0;
+    const hasOptional = Object.keys(optionalPatch).length > 0;
+
+    let optionalApplied = false;
+    if (Object.keys(combinedPatch).length > 0) {
+      const outcome = yield* Effect.result(providerCall(() => runtime.query.applyFlagSettings(combinedPatch)));
+      if (Result.isSuccess(outcome)) {
+        optionalApplied = hasOptional;
+      } else {
+        if (hasRequired) {
+          if (!hasOptional) return yield* outcome.failure;
+          yield* providerCall(() => runtime.query.applyFlagSettings(requiredPatch));
+        }
+        if (compactWindow) {
           queryLogger.warn("Claude did not take the new compaction size. The next turn tries again.", {
             threadId: runtime.id,
-            error: failure.cause,
+            error: outcome.failure.cause,
           });
-          return false;
-        }),
-      ),
-    );
-    if (!applied) return;
-    runtime.appliedCompactWindow = compactWindow;
-    yield* Effect.forkIn(this.#readContextWindow(runtime), this.#scope);
+        }
+      }
+    }
+
+    runtime.appliedEffort = effort.next;
+    if (requestedEffort) runtime.config.effort = requestedEffort;
+    if (fastMode) runtime.appliedFastMode = fastMode.next;
+    if (optionalApplied && promptSuggestions) runtime.appliedPromptSuggestions = promptSuggestions.next;
+    if (optionalApplied && compactWindow) {
+      runtime.appliedCompactWindow = compactWindow.next;
+      yield* Effect.forkIn(this.#readContextWindow(runtime), this.#scope);
+    }
   });
 
   readonly #readContextWindow = Effect.fn("ClaudeAgentClient.readContextWindow")(function* (
@@ -3498,12 +3563,11 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     );
   });
 
-  readonly #applyModel = Effect.fn("ClaudeAgentClient.applyModel")(function* (
+  readonly #applyModelSelection = Effect.fn("ClaudeAgentClient.applyModelSelection")(function* (
     this: ClaudeAgentClient,
     runtime: ThreadRuntime,
     requestedModel: string | null,
-    requestedEffort: string | null,
-  ): Effect.fn.Return<void, ProviderClientOperationError> {
+  ): Effect.fn.Return<boolean, ProviderClientOperationError> {
     const knownRestricted = Boolean(requestedModel && this.#restrictedModels.get(runtime)?.has(requestedModel));
     if (requestedModel && knownRestricted && runtime.config.model)
       this.#emitModelFollowed(runtime, requestedModel, runtime.config.model);
@@ -3527,16 +3591,20 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       } else runtime.config.model = requestedModel;
       runtime.modelUnconfirmed = false;
     }
-    const selectedEffort = requestedEffort ?? runtime.config.effort;
-    const appliedEffort = this.#resolveEffort(runtime.config.model, selectedEffort);
-    if (!appliedEffort) {
-      if (runtime.appliedEffort !== undefined)
-        yield* providerCall(() => runtime.query.applyFlagSettings({ effortLevel: null }));
-      runtime.appliedEffort = undefined;
-    } else if (modelChanged || appliedEffort !== runtime.appliedEffort) {
-      yield* providerCall(() => runtime.query.applyFlagSettings({ effortLevel: appliedEffort }));
-      runtime.appliedEffort = appliedEffort;
-    }
+    return modelChanged;
+  });
+
+  readonly #applyModel = Effect.fn("ClaudeAgentClient.applyModel")(function* (
+    this: ClaudeAgentClient,
+    runtime: ThreadRuntime,
+    requestedModel: string | null,
+    requestedEffort: string | null,
+  ): Effect.fn.Return<void, ProviderClientOperationError> {
+    const modelChanged = yield* this.#applyModelSelection(runtime, requestedModel);
+    const effort = this.#planEffortPatch(runtime, requestedEffort, modelChanged);
+    const effortPatch = effort.patch;
+    if (effortPatch) yield* providerCall(() => runtime.query.applyFlagSettings(effortPatch));
+    runtime.appliedEffort = effort.next;
     if (requestedEffort) runtime.config.effort = requestedEffort;
   });
 
@@ -3606,12 +3674,9 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     yield* runtime.modelChanges.withPermit(
       Effect.suspend(() => {
         runtime.nextModel = null;
-        return this.#applyModel(runtime, getString(params, "model"), getString(params, "effort"));
+        return this.#applyTurnSettings(runtime, params);
       }),
     );
-    yield* this.#applyFastMode(runtime, params);
-    yield* this.#applyPromptSuggestions(runtime, params);
-    yield* this.#applyCompactWindow(runtime);
     yield* this.#reconnectDroppedMcpServers(runtime);
 
     const requestedTurnId = decodeRequestedTurnId(params);
@@ -3695,6 +3760,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     yield* this.#wakeForTurn(threadId);
     const runtime = yield* providerSync(() => this.#requireThread(threadId));
     if (runtime.activeTurn) return yield* providerFailure(this.#turnActiveError(runtime.activeTurn));
+    yield* this.#disablePromptSuggestions(runtime);
     runtime.contextRequest += 1;
     const turnId = randomUUID();
     const turn = this.#beginTurn(runtime, turnId, false);
@@ -3934,7 +4000,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     const { copyFile } = preparation;
     if (forked.sessionId !== preparation.copyId || !copyFile || !copiedCut)
       return { status: "failed", reason: "The Claude session could not be copied." };
-    const copyTokens = yield* this.#compactCopy(runtime.queryOptions, forked.sessionId);
+    const copyTokens = yield* this.#compactCopy(runtime.queryOptions, forked.sessionId, runtime.config.channelTools);
     if (copyTokens === null) return { status: "failed", reason: "Claude did not compact the copy." };
     const compacted = yield* Effect.tryPromise({
       try: (signal) => readClaudeCompactedCopy(copyFile, copiedCut, signal),
@@ -3957,7 +4023,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
   });
 
   readonly #compactCopy = Effect.fn("ClaudeAgentClient.compactCopy")(
-    function* (this: ClaudeAgentClient, live: Options, copyId: string) {
+    function* (this: ClaudeAgentClient, live: Options, copyId: string, channelTools: boolean) {
       const {
         sessionId: _sessionId,
         title: _title,
@@ -3974,6 +4040,10 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       } = live;
       const { "mcp-config": _mcpConfig, ...args } = extraArgs ?? {};
       const input = new AsyncMessageQueue();
+      const canUseTool: CanUseTool = async () => ({
+        behavior: "deny",
+        message: COMPACTION_TOOLS_DISABLED_MESSAGE,
+      });
       const claudeQuery = yield* Effect.acquireRelease(
         providerSync(() =>
           this.#createQuery({
@@ -3983,8 +4053,9 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
               ...(Object.keys(args).length > 0 ? { extraArgs: args } : {}),
               resume: copyId,
               persistSession: true,
+              canUseTool,
               hooks: { SessionStart: [lostSkillsAfterCompaction()] },
-              mcpServers: {},
+              mcpServers: claudeCompactionStubServers(channelTools),
             },
           }),
         ),
@@ -4239,7 +4310,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     turn.messageIds.add(messageId);
     if (clientId) runtime.unreadSteers.set(messageId, { deliveryId: clientId, turnId: turn.id });
     const { notes, text } = readPromptText(params);
-    const notesBeforeText = tasks?.bash && !text.startsWith("/") ? [BASH_STEER_NOTE] : notes;
+    const notesBeforeText = tasks?.bash && !text.startsWith("/") ? [BASH_STEER_NOTE, ...notes] : notes;
     const steer: SDKUserMessage = {
       type: "user",
       message: {
@@ -5648,7 +5719,37 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       return;
     }
     if (runtime.unreadSteers.size > 0) this.#threads.awaitOwnTurn(runtime);
-    else yield* this.#threads.markIdle(runtime);
+    else yield* this.#markThreadIdle(runtime);
+  });
+
+  #idleReleaseMs(threadId: string): number {
+    const cacheTtl = this.promptCacheTtlMs(threadId);
+    return cacheTtl !== null && cacheTtl >= CLAUDE_ONE_HOUR_CACHE_TTL_MS
+      ? CLAUDE_ONE_HOUR_CACHE_IDLE_RELEASE_MS
+      : CLAUDE_THREAD_IDLE_RELEASE_MS;
+  }
+
+  readonly #markThreadIdle = Effect.fn("ClaudeAgentClient.markThreadIdle")(function* (
+    this: ClaudeAgentClient,
+    runtime: ThreadRuntime,
+  ) {
+    yield* this.#threads.markIdle(runtime);
+    const releaseAfterMs = this.#idleReleaseMs(runtime.id);
+    if (
+      releaseAfterMs <= CLAUDE_THREAD_IDLE_RELEASE_MS ||
+      runtime.idleRelease === null ||
+      this.#threads.get(runtime.id) !== runtime
+    )
+      return;
+    clearTimeout(runtime.idleRelease);
+    runtime.idleRelease = setTimeout(() => {
+      runtime.idleRelease = null;
+      if (this.#threads.get(runtime.id) !== runtime) return;
+      Effect.runFork(
+        this.#threads.releaseWhere((candidate) => candidate === runtime && claudeReleasePolicy(candidate) === "idle"),
+      );
+    }, releaseAfterMs);
+    runtime.idleRelease.unref?.();
   });
 
   #createOpenBotServers(threadId: string, channelTools: boolean) {
@@ -5667,7 +5768,6 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       [OPENBOT_BROWSER_NAMESPACE]: createSdkMcpServer({
         name: OPENBOT_BROWSER_NAMESPACE,
         version: "0.1.0",
-        alwaysLoad: true,
         tools: claudeBrowserTools((name, args) => call(OPENBOT_BROWSER_NAMESPACE, name, args)),
       }),
     };
@@ -6060,9 +6160,9 @@ const writeClaudeFlagSettings = Effect.fn("ClaudeAgentClient.writeFlagSettings")
 });
 
 const CLAUDE_ALWAYS_LOADED_OPENBOT_TOOLS: ReadonlySet<string> = new Set([
-  ROUTINE_NO_UPDATE_TOOL,
-  REACTION_TOOL,
-  "acknowledge_request",
+  "tool_search",
+  "tool_describe",
+  "tool_call",
   "start_task",
   "message_task",
 ]);
@@ -6132,6 +6232,28 @@ export function claudeBrowserTools(call: (name: string, args: unknown) => Promis
       call(definition.name, args),
     ),
   );
+}
+
+const COMPACTION_TOOLS_DISABLED_MESSAGE = "Tools are disabled during compaction.";
+
+function claudeCompactionStubServers(channelTools: boolean) {
+  const disabledResult: CallToolResult = {
+    isError: true,
+    content: [{ type: "text", text: COMPACTION_TOOLS_DISABLED_MESSAGE }],
+  };
+  const disabled = () => Promise.resolve(disabledResult);
+  return {
+    openbot: createSdkMcpServer({
+      name: "openbot",
+      version: "0.1.0",
+      tools: claudeOpenBotTools(disabled, channelTools),
+    }),
+    [OPENBOT_BROWSER_NAMESPACE]: createSdkMcpServer({
+      name: OPENBOT_BROWSER_NAMESPACE,
+      version: "0.1.0",
+      tools: claudeBrowserTools(disabled),
+    }),
+  };
 }
 
 const clearClaudeNeedsAuthMarks = Effect.fn("ClaudeAgentClient.clearNeedsAuthMarks")(
@@ -6402,12 +6524,13 @@ function spawnClaudeThroughLauncher(
   return stopOnSdkAbort(child, signal);
 }
 
-function claudeMcpStartupEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+function claudeMcpStartupEnvironment(env: NodeJS.ProcessEnv, resume: boolean): Record<string, string> {
   return {
     ...(env.MCP_TIMEOUT?.trim() ? {} : { MCP_TIMEOUT: String(MCP_STDIO_PROBE_TIMEOUT_MS) }),
     ...(env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS?.trim()
       ? {}
       : { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(CLAUDE_MCP_FIRST_MESSAGE_WAIT_MS) }),
+    ...(resume && !env.MCP_CONNECTION_NONBLOCKING?.trim() ? { MCP_CONNECTION_NONBLOCKING: "0" } : {}),
   };
 }
 

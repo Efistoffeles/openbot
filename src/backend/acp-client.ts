@@ -413,7 +413,7 @@ const idleStoppedSessions = new Set<string>();
 
 const stoppedUnsentPrompts = new Map<string, { blocks: ContentBlock[]; handoff: string | undefined }>();
 
-type StoppedSessionPrompts = Pick<AcpThread, "instructionsSent" | "contextUsed" | "promptsSinceInstructions">;
+type StoppedSessionPrompts = Pick<AcpThread, "instructionsSent" | "contextUsed">;
 
 const STOPPED_SESSION_PROMPTS_LIMIT = 200;
 
@@ -617,7 +617,6 @@ interface AcpThread {
   instructionsSent: string | null;
   contextUsed: number | null;
   reportedWindow: { readonly model: string | null; readonly size: number } | null;
-  promptsSinceInstructions: number;
   configOptions: SessionConfigOption[];
   currentModelId: string | null;
   requestedEffort?: string | null;
@@ -689,7 +688,6 @@ type ReleasedAcpThread = Pick<
   | "agentId"
   | "instructionsSent"
   | "contextUsed"
-  | "promptsSinceInstructions"
   | "throwaway"
   | "unsavedHistory"
 >;
@@ -712,17 +710,15 @@ export interface AcpHistoryPersistence {
   ) => Effect.Effect<void, ProviderClientOperationError>;
 }
 
-const ACP_SESSION_IDLE_RELEASE_MS = 5 * 60_000;
+const ACP_SESSION_IDLE_RELEASE_MS = 15 * 60_000;
 
 export const ACP_SESSION_PROCESS_START_TIMEOUT_MS = 180_000;
-
-const ACP_INSTRUCTIONS_REFRESH_PROMPTS = 10;
 
 const COMPACT_COMMAND = "/compact";
 
 const ACP_COMPACTION_CONTEXT_RATIO = 0.6;
 
-const ACP_IDLE_SESSION_LIMIT = 1;
+const ACP_IDLE_SESSION_LIMIT = 4;
 
 const ACP_IDLE_COMPUTER_USE_PROCESS_LIMIT = 3;
 
@@ -1067,7 +1063,6 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       agentId,
       instructionsSent,
       contextUsed,
-      promptsSinceInstructions,
       throwaway,
       unsavedHistory,
     }) => ({
@@ -1080,7 +1075,6 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       agentId,
       instructionsSent,
       contextUsed,
-      promptsSinceInstructions,
       throwaway,
       unsavedHistory,
     }),
@@ -1719,14 +1713,19 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     sessionId: string,
     resumes = false,
   ): Effect.fn.Return<void, ProviderClientOperationError> {
+    const released = resumes ? this.#threads.released(sessionId) : undefined;
+    const thread = this.#threads.get(sessionId);
+    if (resumes) {
+      if (thread) this.#keepStoppedPrompts(thread);
+      else if (released) this.#keepPrompts(sessionId, released);
+    }
     this.#threads.forget(sessionId);
-    this.#turnContext.forget(sessionId);
-    stoppedSessionPrompts.delete(this.#stoppedPromptsKey(sessionId));
     if (!resumes) {
+      this.#turnContext.forget(sessionId);
+      stoppedSessionPrompts.delete(this.#stoppedPromptsKey(sessionId));
       this.#answeredModels.delete(sessionId);
       stoppedUnsentPrompts.delete(sessionId);
     }
-    const thread = this.#threads.get(sessionId);
     if (thread) {
       this.#showCommandWait(thread, false);
       yield* this.#threads.close(thread).pipe(toProviderClientOperationError);
@@ -1845,7 +1844,6 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     stoppedSessionPrompts.set(key, {
       instructionsSent: state.instructionsSent,
       contextUsed: null,
-      promptsSinceInstructions: state.promptsSinceInstructions,
     });
     for (const oldest of stoppedSessionPrompts.keys()) {
       if (stoppedSessionPrompts.size <= STOPPED_SESSION_PROMPTS_LIMIT) break;
@@ -3404,7 +3402,6 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
               instructionsSent: kept?.instructionsSent ?? null,
               contextUsed: kept?.contextUsed ?? null,
               reportedWindow: null,
-              promptsSinceInstructions: kept?.promptsSinceInstructions ?? 0,
               configOptions,
               currentModelId,
               mcp,
@@ -4094,14 +4091,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     const blocks = yield* promptBlocksEffect(params, this.#promptMedia(thread.currentModelId));
     if (!this.running) return yield* providerFailure(this.#notRunning());
     yield* providerSync(() => this.#requireServedModel(thread));
-    thread.promptsSinceInstructions += 1;
     const first = blocks[0];
     const command = first?.type === "text" && isSlashCommand(first.text);
     const sendInstructions =
-      !command &&
-      thread.developerInstructions &&
-      (thread.instructionsSent !== thread.developerInstructions ||
-        (thread.contextUsed === null && thread.promptsSinceInstructions > ACP_INSTRUCTIONS_REFRESH_PROMPTS));
+      !command && Boolean(thread.developerInstructions) && thread.instructionsSent !== thread.developerInstructions;
     if (sendInstructions) this.#turnContext.resend(thread.id);
     blocks.unshift(
       ...this.#turnContext.take(thread.id, params, command).map((text) => ({ type: "text" as const, text })),
@@ -4113,7 +4106,6 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
         text: `<openbot-developer-instructions>\n${thread.developerInstructions}${this.#openedWithoutMcp(thread) ? `\n${OPENBOT_TOOLS_REFUSED_NOTE}` : ""}\n</openbot-developer-instructions>`,
       });
       thread.instructionsSent = thread.developerInstructions;
-      thread.promptsSinceInstructions = 1;
     }
     if (!command) blocks.unshift(...(stoppedUnsentPrompts.get(thread.id)?.blocks ?? []));
     thread.wakesAfterCommands = isRecord(params) && params.wakeAfterCommands === true;

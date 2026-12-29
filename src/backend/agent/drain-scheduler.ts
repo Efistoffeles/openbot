@@ -59,6 +59,7 @@ import type { StoredStateFailure } from "../stored-state-effects";
 import { WindowsBlockedStartError } from "../windows-file-block";
 import { TimeoutError } from "../with-timeout";
 import { type automaticApiReference, referenceBlock } from "./api-reference";
+import { userComputerTurnNote } from "./client-computer-tools";
 import type { ContextCompaction } from "./context-compaction";
 import type { ConversationRuntime } from "./conversation-runtime";
 import {
@@ -1662,7 +1663,9 @@ export class DrainScheduler {
               appChrome: appChrome && index === openThreadsItem,
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(agent.provider),
               provider: agent.provider,
-              sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id),
+              sharedComputers: client.turnContext
+                ? undefined
+                : this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               sender: this.#mailbox.senderMember(item.delivery.messageId),
               senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               closedQuestions: this.#hooks.closedQuestions(item.delivery.id),
@@ -1833,6 +1836,17 @@ export class DrainScheduler {
             (item) => item.delivery.sender.kind === "routine" && !this.#routines.continuesWait(item.delivery.id),
           );
           const localTime = hasRunClock ? null : zonedTime(new Date().toISOString(), turnTimezone);
+          const sharedComputers = client.turnContext
+            ? batch.reduce<readonly ClientComputerInfo[]>((found, item) => {
+                if (found.length > 0 || item.delivery.sender.kind !== "user") return found;
+                return this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id);
+              }, [])
+            : [];
+          const sharedComputersNote = client.turnContext
+            ? sharedComputers.length > 0
+              ? userComputerTurnNote(sharedComputers)
+              : ""
+            : undefined;
           const params = {
             threadId: providerThreadId,
             model: agent.model,
@@ -1868,6 +1882,7 @@ export class DrainScheduler {
             ...(userText ? { userLanguageSample: userLanguageSample(userText) } : {}),
             ...stopNoteFor(providerThreadId),
             ...(localTime ? { openBotLocalTime: localTimeBlock(localTime) } : {}),
+            ...(sharedComputersNote !== undefined ? { openBotSharedComputers: sharedComputersNote } : {}),
             cwd,
             runtimeWorkspaceRoots,
             approvalPolicy: this.#threads.approvalPolicy(agent),
