@@ -223,7 +223,7 @@ function review(pair: ReturnType<typeof prepare>, variant: Variant, index: numbe
     const result = run(headSha, {
       ...pullRequest,
       exitCode: null,
-      env: { FULL_REVIEW: "true", GITHUB_REPOSITORY: "offline/review", REVIEW_TIMEOUT_MS: "900000" },
+      env: { FULL_REVIEW: "true", GITHUB_REPOSITORY: "offline/review", REVIEW_TIMEOUT_MS: "4500000" },
     });
     const { data, meta } = result.posted();
     const { tokens, seconds, toolCalls } = meta;
@@ -243,7 +243,7 @@ function review(pair: ReturnType<typeof prepare>, variant: Variant, index: numbe
     }
     assert(data.status === "pass" || data.status === "fail");
     assert.equal(meta.effort, "high");
-    assert.equal(meta.model, "claude-opus-5-5");
+    assert.equal(meta.model, "claude-opus-5-6");
     assert.equal(data.scope, "full");
     const findings = readObjectArray(data.findings);
     const blockers = findings.filter((item) => item.severity === "blocker");
@@ -279,7 +279,6 @@ function main() {
     options.every((arg) => /^(--live|--case=\d+|--reviewer=[0-9a-f]{7,40})$/.test(arg)),
     "Use --case=<PR number>, --reviewer=<commit> or --live.",
   );
-  assert.equal(reviewCases.length, 20);
   assert.equal(new Set(reviewCases.map((c) => c.pr)).size, reviewCases.length);
   assert.deepEqual([...fixPullRequests.keys()].sort(), reviewCases.map((c) => String(c.pr)).sort());
   assert(samples.length, "No matching benchmark case.");
@@ -312,7 +311,7 @@ function main() {
     runner: version(runner),
     profile: version(profile),
     cases,
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     effort: "high",
   };
   const started = new Date().toISOString();

@@ -28,7 +28,7 @@ in preview and test.
 | --- | --- |
 | `off` | No object call, no host truth read, no host truth D1 write. |
 | `shadow` | After each committed D1 write of host truth rows, the Worker reads the new rows of that host and sends them to its object. The cron sweep backfills old hosts. |
-| `compare` | `shadow`, plus 1 in `HOST_TRUTH_SAMPLE` calls of `startSession`, `issueSessionTicket`, `issueHostTicket` and `routeHost` compare the D1 answer with the object copy. |
+| `compare` | `shadow`, plus 1 in `HOST_TRUTH_SAMPLE` calls of `startSession`, `issueSessionTicket`, `issueHostTicket` and `routeTarget` compare the D1 answer with the object copy. |
 | `read` | `compare`, plus the object copy answers host credential checks. A revoking write syncs the copy before the response. |
 
 `HOST_TRUTH_SAMPLE` (default 100, not set in production) and `HOST_TRUTH_SWEEP` (production `"200"`, at most 200)
@@ -153,6 +153,7 @@ background (`read.verified`) and compares them with the copy (place `host-read`)
 makes `compare` 1 in 100.
 
 Read counters stay in the isolate and are written as one upsert after 60 s, or by the `*/1` cron.
+The other counters of the isolate share this buffer and are written at the same time.
 With `TRUTH_COUNTER_SINK` `object`, they go to the counter sink after 300 s instead (see
 [Counter sink](#counter-sink)).
 
@@ -409,6 +410,8 @@ to D1 directly. The retry, memory and double-count rules are in
 [session truth counter sink](session-truth.md#counter-sink). The E2E
 (`bun run test:host-truth-shadow`) checks that the sink holds the counts until its flush, that the
 flush writes the exact counts, and that a failed sink call writes to D1 directly, for both tables.
+It also checks that one isolate sends the two tables together, with one sink call for each table in
+300 s.
 
 ## Write budget (object SQLite rows, measured by the E2E)
 
@@ -449,7 +452,7 @@ session start get their answer from the objects, with no D1 query. It is `read` 
 
 | Route | D1 statements in `off` | Object answer in `read` | Writes that stay in D1 |
 | --- | --- | --- | --- |
-| Session ticket (`POST /v2/remote/sessions/<sessionId>/ticket` and the browser API) | One `signedInSessionSql` read on the replica, then on the primary when the replica has no settled row. | HostState `readTruthSession`: the open session, the active membership, the role, `auth_epoch` and `signal_home`. AccountLive `sessionTruthTicket`: the caller (token hash or access-token session ID) and the sign-in that owns the remote session. | `last_used_at` at most once a UTC day (`updateSessionActivity`). |
+| Session ticket (`POST /v2/remote/sessions/<sessionId>/ticket` and the browser API) | One `SIGNED_IN_SESSION_SQL` read on the replica, then on the primary when the replica has no settled row. | HostState `readTruthSession`: the open session, the active membership, the role, `auth_epoch` and `signal_home`. AccountLive `sessionTruthTicket`: the caller (token hash or access-token session ID) and the sign-in that owns the remote session. | `last_used_at` at most once a UTC day (`updateSessionActivity`). |
 | Session start (`POST /v2/remote/sessions` and the browser API) | `START_SESSION_MEMBERSHIP_SQL` on the replica, then on the primary. For a new session: one batch (`UPDATE` of expired sessions, `INSERT OR IGNORE`). | HostState `readTruthStart`: the active membership and role, and the open sessions of this user and sign-in. AccountLive `sessionTruthTicket`: the sign-in is valid. | The batch for a new session: one row for each session start. |
 | Host ticket (`POST /v2/remote/hosts/<hostId>/ticket`) | No change in this step. The HostState credential copy (`HOST_STATE_MODE`) and the host truth read mode already answer the credential. | None in this step. | None. |
 
@@ -504,8 +507,8 @@ In `read`, 1 in `TICKET_TRUTH_SAMPLE` object answers is checked against the D1 p
 background (`ticket.verify.<kind>`). Other kinds: `ticket.valid`, `start.valid`,
 `<route>.fallback.<reason>`, `<route>.newer` and `<route>.slow`.
 
-The counters stay in the isolate and go to `host_truth_differences` through `sendTruthCounts`, the
-same path as the host truth read counters. With `TRUTH_COUNTER_SINK` `d1`, the isolate writes one
+The counters stay in the isolate and go to `host_truth_differences` in the same buffer as the host
+truth read counters. With `TRUTH_COUNTER_SINK` `d1`, the isolate writes one
 upsert after 5 min, or with the `*/1` cron. The 1-minute upsert of the host truth read counters cost
 more than it saved (see [Read mode result](#read-mode-result-2026-12-05)). With `object`, the isolate
 sends them to the counter sink after 300 s, and goes to D1 directly when the sink fails.
@@ -806,7 +809,7 @@ ignores them, and `on` does not select them:
     sends no bookmark, the home row comes from a replica session (`first-unconstrained`). When that
     session has no row, the Worker reads the primary. The home row is not an auth check. A replica
     home that is less than 1 s old is the same risk that the colo cache of the homes
-    (`SIGNAL_ROUTE_CACHE_TTL_S`) and `ingressHome` accept now: one ticket can use the old home, and
+    (`signal-route-cache.ts`) and `ingressHome` accept now: one ticket can use the old home, and
     the Worker can write `ingress_signal_home` one more time.
   - When the ticket asks only for webhook and Telegram routes, the route batch runs in the session at
     the client bookmark when the host sends `X-OpenBot-D1-Bookmark`. That session shows all the writes

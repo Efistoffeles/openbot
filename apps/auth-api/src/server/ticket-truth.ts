@@ -9,7 +9,7 @@ import type { HostTruthSessionAnswer, HostTruthStartAnswer } from "./host-truth-
 import { clientBookmarkD1 } from "./observed-d1";
 import { SessionCache } from "./session-cache";
 import type { SessionTruthTicketInput, SessionTruthTicketRead } from "./session-truth-store";
-import { sendTruthCounts, TRUTH_COUNTER_SEND_MS, type TruthCounterBindings, truthCounterSink } from "./truth-counters";
+import { countTruthLater, repairClaims, type TruthCounterBindings } from "./truth-counters";
 import type { TruthAnswerKey, TruthLocalCache } from "./truth-local-cache";
 
 type TicketTruthMode = "compare" | "read";
@@ -97,7 +97,6 @@ const DEFAULT_SAMPLE = 100;
 const DEFAULT_READ_WAIT_MS = 150;
 const MAX_READ_WAIT_MS = 5_000;
 const OBJECT_CALL_LIMIT = "2 seconds";
-const COUNT_FLUSH_MS = 300_000;
 const REPAIR_GAP_MS = 60_000;
 const REPAIRS_KEPT = 10_000;
 const DIRECTORY_MEMO_LIMIT = 10_000;
@@ -113,11 +112,7 @@ const decodeDirectoryEntry = Schema.decodeUnknownOption(
 );
 
 const directory = new Map<string, RemoteSessionDirectoryEntry>();
-const pendingCounts: { readonly counts: Map<string, number>; flushedAt: number | null } = {
-  counts: new Map<string, number>(),
-  flushedAt: null,
-};
-const repairs = new Map<string, number>();
+const claimRepair = repairClaims(REPAIR_GAP_MS, REPAIRS_KEPT);
 
 function ticketTruthMode(value: string | undefined): TicketTruthMode | null {
   const mode = value?.trim();
@@ -129,43 +124,13 @@ function positive(value: string | undefined, fallback: number, limit: number): n
   return Number.isSafeInteger(parsed) && parsed > 0 ? Math.min(parsed, limit) : fallback;
 }
 
-function flushCounts(bindings: TruthCounterBindings, database: D1Database, now: number): Effect.Effect<void> {
-  if (pendingCounts.counts.size === 0) return Effect.void;
-  const counts = Object.fromEntries(pendingCounts.counts);
-  pendingCounts.counts.clear();
-  pendingCounts.flushedAt = now;
-  return sendTruthCounts(bindings, database, "host", now, counts).pipe(
-    Effect.flatMap((counted) =>
-      counted ? Effect.void : Effect.sync(() => console.error("Ticket truth counters could not be written.")),
-    ),
-  );
-}
-
 function countLater(
   bindings: TruthCounterBindings,
   database: D1Database,
   now: number,
   kind: string,
 ): Effect.Effect<void> {
-  pendingCounts.flushedAt ??= now;
-  pendingCounts.counts.set(kind, (pendingCounts.counts.get(kind) ?? 0) + 1);
-  const flushMs = truthCounterSink(bindings) ? TRUTH_COUNTER_SEND_MS : COUNT_FLUSH_MS;
-  return now - pendingCounts.flushedAt >= flushMs ? flushCounts(bindings, database, now) : Effect.void;
-}
-
-export function flushTicketTruthCounts(
-  bindings: Pick<TicketTruthBindings, "DB" | "TRUTH_COUNTERS" | "TRUTH_COUNTER_SINK">,
-  now: number,
-): Effect.Effect<void> {
-  return flushCounts(bindings, bindings.DB, now);
-}
-
-function claimRepair(key: string, now: number): boolean {
-  const last = repairs.get(key);
-  if (last !== undefined && now - last < REPAIR_GAP_MS) return false;
-  if (repairs.size >= REPAIRS_KEPT) repairs.clear();
-  repairs.set(key, now);
-  return true;
+  return countTruthLater(bindings, database, "host", now, [kind]);
 }
 
 function rememberLocally(sessionId: string, entry: RemoteSessionDirectoryEntry): void {
@@ -278,7 +243,6 @@ export interface TicketTruthOptions {
   readonly schedule: TicketTruthSchedule;
   readonly repairHost: (hostId: string) => void;
   readonly repairUser: (userId: string) => void;
-  readonly random?: () => number;
   readonly localAccount?: LocalTicketAccount | undefined;
   readonly hostSessions?: TicketHostSessions | undefined;
   readonly accountAnswers?: TruthLocalCache | undefined;
@@ -303,7 +267,6 @@ export function ticketTruth(bindings: TicketTruthBindings, options: TicketTruthO
   const database = bindings.DB;
   const changes = new SessionCache(database, bindings.SESSION_FEED_SHARED);
   const sample = positive(bindings.TICKET_TRUTH_SAMPLE, DEFAULT_SAMPLE, Number.MAX_SAFE_INTEGER);
-  const random = options.random ?? Math.random;
   const count = (kind: string, now: number) => options.schedule(countLater(bindings, database, now, kind));
   const hostStub = (hostId: string) => hosts.get(hosts.idFromName(hostId));
   const accountStub = (userId: string) => accounts.get(accounts.idFromName(userId));
@@ -456,7 +419,7 @@ export function ticketTruth(bindings: TicketTruthBindings, options: TicketTruthO
   return {
     mode,
     waitMs: positive(bindings.TICKET_TRUTH_READ_WAIT_MS, DEFAULT_READ_WAIT_MS, MAX_READ_WAIT_MS),
-    sampled: () => random() * sample < 1,
+    sampled: () => Math.random() * sample < 1,
     count,
     remember: (sessionId, entry) => {
       const known = directory.get(sessionId);
