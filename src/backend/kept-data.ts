@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+import { parseStoredJson } from "./atomic-json-file";
 import { isMissingFileError } from "./file-errors";
 
 const logger = createOpenBotLogger("kept-data");
@@ -22,6 +23,7 @@ export class KeptData {
   readonly #dataPath: string;
   readonly #folder: string;
   readonly #files: readonly string[];
+  readonly #notRestored = new Set<string>();
   #timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(dataPath: string, files: readonly string[]) {
@@ -70,12 +72,13 @@ export class KeptData {
     try {
       if (identity(this.#source(name)) || !identity(this.#kept(name))) return false;
       if (!holdsJson(this.#kept(name))) {
-        rmSync(this.#kept(name));
+        this.#setAsideFile(name);
         return false;
       }
       linkSync(this.#kept(name), this.#source(name));
       return true;
     } catch (error) {
+      this.#notRestored.add(name);
       logger.warn(`Could not restore ${name}.`, toLogValue(error));
       return false;
     }
@@ -133,7 +136,9 @@ export class KeptData {
   #keepFile(name: string): void {
     const current = identity(this.#source(name));
     if (!current || identity(this.#kept(name))?.id === current.id) return;
-    rmSync(this.#kept(name), { force: true });
+    if (this.#notRestored.has(name)) this.#setAsideFile(name);
+    else rmSync(this.#kept(name), { force: true });
+    this.#notRestored.delete(name);
     this.#link(name);
   }
 
@@ -144,6 +149,10 @@ export class KeptData {
 
   #setAside(path: string, name: string): void {
     renameSync(path, join(this.#folder, name));
+  }
+
+  #setAsideFile(name: string): void {
+    this.#setAside(this.#kept(name), `earlier-${this.#stamp()}-${name}`);
   }
 
   #stamp(): string {
@@ -175,7 +184,7 @@ function identity(path: string): FileIdentity | null {
 function holdsJson(path: string): boolean {
   const text = readFileSync(path, "utf8");
   try {
-    JSON.parse(text);
+    parseStoredJson(path, text, (value) => value);
     return true;
   } catch {
     return false;

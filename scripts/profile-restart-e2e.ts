@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AgentRoutineStore } from "../src/backend/agent-routine-store";
@@ -130,6 +130,26 @@ async function keepsLostFiles() {
   await mkdir(join(path, KEPT_DATA_FOLDER, SERVER_FILE));
   assert.deepEqual((await keptRun(path, "twelve")).restored, []);
   checks.push("Start when a workspace file cannot be restored");
+
+  const keptServerFile = join(path, KEPT_DATA_FOLDER, SERVER_FILE);
+  await rm(keptServerFile, { recursive: true, force: true });
+  await writeFile(keptServerFile, `\uFEFF${SERVER_TEXT}`);
+  assert.deepEqual((await keptRun(path, "thirteen")).restored, [SERVER_FILE]);
+  checks.push("Restore a workspace file that starts with a byte order mark");
+
+  await rm(serverFile);
+  await chmod(keptServerFile, 0o000);
+  assert.deepEqual((await keptRun(path, "fourteen", () => writeFile(serverFile, "{}"))).restored, []);
+  const setAside = (await readdir(join(path, KEPT_DATA_FOLDER))).filter((name) => name.endsWith(`Z-${SERVER_FILE}`));
+  const texts = await Promise.all(
+    setAside.map(async (name) => {
+      await chmod(join(path, KEPT_DATA_FOLDER, name), 0o600);
+      return readFile(join(path, KEPT_DATA_FOLDER, name), "utf8");
+    }),
+  );
+  assert.deepEqual(texts.sort(), ["{", `\uFEFF${SERVER_TEXT}`].sort());
+  assert.equal(await readFile(keptServerFile, "utf8"), "{}");
+  checks.push("Keep a workspace file that was damaged or could not be restored after a new one takes its name");
 
   const last = new DatabaseSync(join(path, "openbot.db"));
   assert.equal(last.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
