@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { AgentRoutineStore } from "../src/backend/agent-routine-store";
 import { AgentStore } from "../src/backend/agent-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
+import { agentFoldersWithoutData, KEPT_DATA_FOLDER, KeptData } from "../src/backend/kept-data";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
@@ -37,6 +39,76 @@ async function boot<T>(
 }
 
 const checks: string[] = [];
+const DATABASE_FILES = ["openbot.db", "openbot.db-wal", "openbot.db-shm"];
+const SERVER_FILE = "openbot-team-server-v2.json";
+
+async function removeDatabase(path: string) {
+  for (const name of DATABASE_FILES) await rm(join(path, name), { force: true });
+}
+
+async function keptRun(path: string, name: string, duringRun: () => Promise<void> = async () => {}) {
+  const kept = new KeptData(path, [SERVER_FILE]);
+  const restored = kept.restore();
+  const database = new OpenBotDatabase(path);
+  const store = new AgentStore(path, `${path}-home`, database);
+  await runCauseEffect(store.initialize());
+  const agentsAtStart = store.agentCount();
+  kept.start();
+  await duringRun();
+  await runCauseEffect(store.createAgent({ name, description: "", avatarSeed: name, avatarHue: null }));
+  kept.keep();
+  database.close();
+  kept.stop();
+  return { restored, agentsAtStart };
+}
+
+async function keepsLostFiles() {
+  const path = join(root, "kept");
+  const serverFile = join(path, SERVER_FILE);
+  await mkdir(path);
+  await writeFile(serverFile, "server-1");
+  assert.deepEqual(await keptRun(path, "one"), { restored: [], agentsAtStart: 0 });
+  assert.deepEqual(await readdir(join(path, KEPT_DATA_FOLDER)), ["openbot.db", SERVER_FILE].sort());
+
+  await removeDatabase(path);
+  await rm(serverFile);
+  assert.equal(agentFoldersWithoutData(join(`${path}-home`, "OpenBot", "Agents")), 1);
+  assert.deepEqual(await keptRun(path, "two"), { restored: ["openbot.db", SERVER_FILE], agentsAtStart: 1 });
+  assert.equal(await readFile(serverFile, "utf8"), "server-1");
+  checks.push("Restore the database and the server file that were removed between two starts");
+
+  assert.deepEqual(await keptRun(path, "three", () => removeDatabase(path)), { restored: [], agentsAtStart: 2 });
+  assert.deepEqual(await keptRun(path, "four"), { restored: ["openbot.db"], agentsAtStart: 3 });
+  checks.push("Restore the changes that were saved after the database was removed during a run");
+
+  const replaced = async () => {
+    await removeDatabase(path);
+    const other = new DatabaseSync(join(path, "openbot.db"));
+    other.exec("PRAGMA journal_mode = WAL");
+    other.close();
+  };
+  assert.deepEqual(await keptRun(path, "five", replaced), { restored: [], agentsAtStart: 4 });
+  assert.deepEqual(await keptRun(path, "six"), { restored: ["openbot.db"], agentsAtStart: 5 });
+  checks.push("Restore the database after an empty database took its name");
+
+  const backup = join(root, "backup.db");
+  await copyFile(join(path, "openbot.db"), backup);
+  await keptRun(path, "seven");
+  await removeDatabase(path);
+  await copyFile(backup, join(path, "openbot.db"));
+  assert.deepEqual(await keptRun(path, "eight"), { restored: [], agentsAtStart: 6 });
+  const earlier = (await readdir(join(path, KEPT_DATA_FOLDER))).filter((name) => name.startsWith("earlier-"));
+  assert.equal(earlier.length, 1);
+  const earlierDatabase = new DatabaseSync(join(path, KEPT_DATA_FOLDER, earlier[0] ?? ""), { readOnly: true });
+  assert.equal(earlierDatabase.prepare("SELECT count(*) AS count FROM projection_agents").get()?.count, 7);
+  earlierDatabase.close();
+  checks.push("Use a backup that the user put back, and keep the database that it replaced");
+
+  const last = new DatabaseSync(join(path, "openbot.db"));
+  assert.equal(last.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+  last.close();
+  checks.push("The database passes its integrity check after each restore");
+}
 let passed = false;
 try {
   const original = await boot(profile, "missing", async (store, mailbox, routines) => {
@@ -142,6 +214,7 @@ try {
     assert.equal(store.get(edited.id)?.setupGuide, true);
     checks.push("Keep protection through edits, Hide, restart and Restore. Delete only the copy");
   });
+  await keepsLostFiles();
   passed = true;
 } finally {
   await writeFile(join(output, "report.json"), `${JSON.stringify({ passed, checks }, null, 2)}\n`);

@@ -126,6 +126,7 @@ import {
 } from "./main-window";
 import { secondLaunchResponse } from "./main-window-state";
 import { MessageLinkRelay, openMessageLink } from "./message-link-relay";
+import { MissingDataQuit } from "./missing-data-question";
 import { pauseNetworkServiceRepair } from "./network-service-repair";
 import { recoverFromBlockedWindow, recoverFromNewerDatabase } from "./newer-database-recovery";
 import { removeOrcaPaneEnvironment } from "./orca-pane-environment";
@@ -2661,6 +2662,10 @@ if (!hasSingleInstanceLock) {
       if (process.platform !== "darwin" && windowHolder.current?.isDestroyed()) {
         logger.warn("The main window closed during the start:", toLogValue(error));
         quitFor("main_window_closed");
+        return;
+      }
+      if (error instanceof MissingDataQuit) {
+        quitFor("quit");
         return;
       }
       const message = (error instanceof Error ? error.message : String(error)).replace(/[^\P{Cc}\n\t]/gu, "�");
