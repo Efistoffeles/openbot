@@ -817,6 +817,7 @@ export interface OpenBotToolRouterHooks {
   turnUnfinished(turnId: string): boolean;
   requestsBehindSelfStartedTurn(agentId: string, turnId: string): readonly DeliveryContext[];
   startedTask(turnId: string): void;
+  channelResultMustWait(turnId: string): void;
   toolSucceeded(turnId: string, tool: string, args: unknown): void;
   routineDeliveryBehindTurn(agentId: string, turnId: string): string | undefined;
   requestNoUpdate(
@@ -3247,16 +3248,16 @@ export class OpenBotToolRouter {
           );
         return yield* this.#sendNoteToOwnChat(params, senderAgentId, channelId);
       }
-      return openBotToolResult(
-        yield* this.#channels.tool(
-          channelId,
-          senderAgentId,
-          params.turnId,
-          params.callId,
-          params.tool,
-          params.arguments,
-        ),
+      const result = yield* this.#channels.tool(
+        channelId,
+        senderAgentId,
+        params.turnId,
+        params.callId,
+        params.tool,
+        params.arguments,
       );
+      if (isRecord(result) && result.endTurn === true) this.#hooks.channelResultMustWait(params.turnId);
+      return openBotToolResult(result);
     }
     if (params.tool.startsWith("channel_")) {
       return {

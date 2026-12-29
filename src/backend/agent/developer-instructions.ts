@@ -660,7 +660,15 @@ export interface AgentStop {
   readonly reason: string | null;
 }
 
-type OpenBotOwnStop = "stalled" | "toolLoop" | "repetition" | "compaction" | "capacity" | "rateLimit" | "quiet";
+type OpenBotOwnStop =
+  | "stalled"
+  | "toolLoop"
+  | "repetition"
+  | "compaction"
+  | "capacity"
+  | "rateLimit"
+  | "quiet"
+  | "waiting";
 
 export type OpenBotStop = OpenBotOwnStop | AgentStop;
 
@@ -676,6 +684,7 @@ const OPENBOT_STOP_REASONS: Record<OpenBotOwnStop, string> = {
   capacity: "your model was at capacity, so OpenBot moved the work to another model",
   rateLimit: "your model provider limited your requests, so OpenBot moved the work to another model",
   quiet: "you had called the no-update tool and sent nothing more",
+  waiting: "you sent your channel result again before another member had answered",
 };
 
 function agentStopNote(stop: AgentStop): string {
