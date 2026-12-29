@@ -265,12 +265,6 @@ function renameCheck(
 
 const COMPUTER_USE_NOTE = `Computer Use: action computer_tools once, then computer_use (tool, arguments); Chrome: get_browser_state (existing_profile only on request); user sees cursor and can stop you.`;
 
-export const MACOS_UNRESOLVED_WINDOW_RULE =
-  "When a read has degraded_reason ax_window_unresolved, or a pixel action is refused with reason window_never_read, the driver kept no screenshot frame for that window: call get_window_state on it again with include_accessibility_tree false and include_screenshot true, and take x,y from that screenshot.";
-
-export const WINDOWS_FRONT_TIME_RULE =
-  "When a window is not in front, one foreground run_steps call can keep it in front for 2 seconds in total, and for 250 ms without input. Then the driver stops after some steps ran. So use delay_ms 100 or less and at most 5 steps in a foreground call. When the steps need longer waits or more time, call bring_to_front with the pid and window_id first: then these limits do not apply.";
-
 const WINDOWS_COMPUTER_USE_TURN_NOTE =
   "Win: blank Chromium capture -> bring_to_front, retry twice; foreground run_steps <=5, delay_ms <=100, else bring_to_front.";
 

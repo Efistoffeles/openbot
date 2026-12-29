@@ -6919,9 +6919,7 @@ export class TurnLifecycle {
       const consideredAnswer = judgedAnswer ?? heldNoAnswerNotice?.unfinished?.reply;
       const checkedAnswer =
         consideredAnswer ?? (heldNoAnswerNotice !== undefined && toolSteps.length > 0 ? "" : undefined);
-      const hasOpenPlan = turnPlan?.steps.some((step) => step.status !== "completed") ?? false;
       const continuesRecentWork =
-        hasOpenPlan &&
         checkedAnswer !== undefined &&
         !waitsForUser(checkedAnswer) &&
         deliveries.length > 0 &&

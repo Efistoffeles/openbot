@@ -17,7 +17,7 @@ export interface SnapshotReader {
   full: boolean;
 }
 
-export interface ElementBodyOptions {
+interface ElementBodyOptions {
   mainUrl?: string;
   maxValueChars?: number;
   maxDescriptionChars?: number;

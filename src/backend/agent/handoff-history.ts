@@ -27,7 +27,7 @@ export function historyExcerpt(text: string, limit: number, marker = EXCERPT_MAR
   return `${head}${marker}${text.slice(splitsSurrogatePair(text, tailStart) ? tailStart + 1 : tailStart)}`;
 }
 
-export function tailExcerpt(text: string, limit: number, marker = EXCERPT_MARKER): string {
+function tailExcerpt(text: string, limit: number, marker = EXCERPT_MARKER): string {
   if (text.length <= limit) return text;
   if (limit <= marker.length) {
     const end = Math.max(0, limit);

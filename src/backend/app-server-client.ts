@@ -1659,6 +1659,7 @@ export class CodexAppServerClient extends EventEmitter<ClientEvents> {
     const {
       openBotApiReference: _reference,
       openBotLocalTime: _localTime,
+      openBotSharedComputers: _sharedComputers,
       openBotStopNote: _stopNote,
       userLanguageSample: _languageSample,
       ...wire

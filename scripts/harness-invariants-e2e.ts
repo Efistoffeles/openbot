@@ -17,13 +17,13 @@ import {
   type MemoryContext,
   memoryContextUpdate,
   SHARED_COMPUTERS_START,
+  withoutTurnContext,
 } from "../src/backend/agent/developer-instructions";
 import { finishCheckPrompt } from "../src/backend/agent/finish-check";
 import { renderProviderHandoff } from "../src/backend/agent/handoff-history";
 import { mcpToolCallResponse } from "../src/backend/agent/mcp-tools";
 import { NATURAL_TURN_REMINDER } from "../src/backend/agent/openbot-personality";
 import { OPENBOT_TOOL_RESULT_MAX_CHARS, openBotToolResult } from "../src/backend/agent/openbot-tool-result";
-import { PlanContinuation } from "../src/backend/agent/plan-continuation";
 import { RunawayRepetitionWatch } from "../src/backend/agent/runaway-repetition";
 import {
   BUILTIN_TOOL_CATALOG,
@@ -689,103 +689,17 @@ const CASES: readonly CheckCase[] = [
     },
   },
   {
-    name: "PlanContinuation caps total continuations at 12 and finishCheck continuations at 3",
+    name: "TurnContext command resets shared computers and withoutTurnContext strips shared/lost blocks",
     run: () => {
-      const planContinuations = new PlanContinuation();
-      for (let step = 1; step <= 12; step++) {
-        const outcome = planContinuations.consider({
-          agentId: "agent-plan",
-          taskId: null,
-          deliveryIds: ["delivery-plan"],
-          plan: {
-            explanation: null,
-            steps: [{ id: `step-${step}`, text: `Remaining step ${step}`, status: "inProgress" }],
-          },
-          earlierPlan: null,
-          answer: `Completed part ${step}`,
-          finishCheck: "no",
-          nextStep: true,
-          checkFirst: false,
-          checkPlan: false,
-          worked: true,
-          evidence: [`step-${step}`],
-          briefedThread: false,
-        });
-        assert.deepEqual(outcome, {
-          kind: "plan",
-          current: step,
-          limit: 12,
-          last: step === 12,
-        });
-      }
-      const thirteenth = planContinuations.consider({
-        agentId: "agent-plan",
-        taskId: null,
-        deliveryIds: ["delivery-plan"],
-        plan: {
-          explanation: null,
-          steps: [{ id: "step-13", text: "Remaining step 13", status: "inProgress" }],
-        },
-        earlierPlan: null,
-        answer: "Completed part 13",
-        finishCheck: "no",
-        nextStep: true,
-        checkFirst: false,
-        checkPlan: false,
-        worked: true,
-        evidence: ["step-13"],
-        briefedThread: false,
-      });
-      assert.deepEqual(thirteenth, { kind: "stopped" });
+      const turnContext = new TurnContext();
+      const computersNote = `${SHARED_COMPUTERS_START}\n"MacBook" (macOS, id comp-1)\n</openbot_shared_computers>`;
+      assert.deepEqual(turnContext.take("thread-cmd", { openBotSharedComputers: computersNote }), [computersNote]);
+      assert.deepEqual(turnContext.take("thread-cmd", { openBotSharedComputers: computersNote }), []);
+      assert.deepEqual(turnContext.take("thread-cmd", { openBotSharedComputers: computersNote }, true), []);
+      assert.deepEqual(turnContext.take("thread-cmd", { openBotSharedComputers: computersNote }), [computersNote]);
 
-      const finishContinuations = new PlanContinuation();
-      for (let check = 1; check <= 3; check++) {
-        const pending = finishContinuations.consider({
-          agentId: "agent-finish",
-          taskId: null,
-          deliveryIds: ["delivery-finish"],
-          plan: null,
-          earlierPlan: null,
-          answer: `Draft answer ${check}`,
-          finishCheck: "allowed",
-          nextStep: false,
-          checkFirst: false,
-          checkPlan: false,
-          worked: true,
-          evidence: [`evidence-${check}`],
-          briefedThread: false,
-        });
-        assert.ok(pending !== null && pending.kind === "check");
-        assert.equal(pending.continuations, check - 1);
-        const continued = finishContinuations.afterFinishCheck("agent-finish", null, `Missing item ${check}`);
-        assert.deepEqual(continued, {
-          kind: "finishCheck",
-          current: check,
-          limit: 12,
-          last: check === 3,
-        });
-      }
-
-      const fourthCheck = finishContinuations.consider({
-        agentId: "agent-finish",
-        taskId: null,
-        deliveryIds: ["delivery-finish"],
-        plan: null,
-        earlierPlan: null,
-        answer: "Draft answer 4",
-        finishCheck: "allowed",
-        nextStep: false,
-        checkFirst: false,
-        checkPlan: false,
-        worked: true,
-        evidence: ["evidence-4"],
-        briefedThread: false,
-      });
-      assert.ok(fourthCheck !== null && fourthCheck.kind === "check");
-      assert.equal(fourthCheck.continuations, 3);
-      assert.deepEqual(finishContinuations.afterFinishCheck("agent-finish", null, "Missing item 4"), {
-        kind: "limitReached",
-      });
+      const prefixed = `${computersNote}\n\n<openbot_lost_background_work>\nStopped job.\n</openbot_lost_background_work>\n\nHello user`;
+      assert.equal(withoutTurnContext(prefixed), "Hello user");
     },
   },
   {
@@ -814,33 +728,45 @@ const CASES: readonly CheckCase[] = [
     },
   },
   {
-    name: "finishCheckPrompt caps a 40 KB agentInstructions string to ~4,000 chars with truncation notice",
+    name: "finishCheckPrompt summarizes compacted browser snapshots where loading is omitted when false",
     run: () => {
-      const startMarker = "START-RULE: Always report totals in EUR.";
-      const endMarker = "END-RULE: Never skip verification.";
-      const filler = "Routine policy detail for internal operations.\n".repeat(900);
-      const agentInstructions = `${startMarker}\n${filler}\n${endMarker}`;
-      assert.ok(agentInstructions.length > 40_000);
+      const snapshot = deliverSnapshot(
+        browserSnapshot({
+          tabId: "tab-fc",
+          title: "Order Receipt",
+          url: "https://example.test/receipt",
+          text: "Total paid: 42 EUR",
+          elements: [],
+          diagnostics: [],
+        }),
+        undefined,
+        { threadId: "t1", turnId: "u1", full: true },
+        1,
+        () => true,
+      );
+      assert.equal("loading" in snapshot.payload, false);
 
       const prompt = finishCheckPrompt({
-        request: ["Prepare the weekly summary."],
-        agentInstructions,
+        request: ["Check the receipt total."],
         context: [],
-        steps: [],
+        steps: [
+          {
+            id: "step-1",
+            kind: "tool",
+            toolName: "openbot_browser.read_page",
+            tool: "openbot_browser.read_page",
+            result: JSON.stringify(snapshot.payload),
+            startedAt: "2026-12-28T10:00:00.000Z",
+            endedAt: "2026-12-28T10:00:01.000Z",
+          },
+        ],
         plan: null,
-        answer: "Here is the weekly summary.",
+        answer: "The receipt total is 42 EUR.",
         continuations: 0,
       });
 
-      const match = /<agent_instructions>\n([\s\S]*?)\n<\/agent_instructions>/u.exec(prompt);
-      assert.ok(match !== null);
-      const included = match[1] ?? "";
-      assert.ok(included.length <= 4_100);
-      assert.ok(included.length > 3_500);
-      assert.ok(included.includes(startMarker));
-      assert.ok(included.includes(endMarker));
-      assert.ok(included.includes("\n...\n"));
-      assert.ok(prompt.includes("OpenBot shortened the instruction file."));
+      assert.ok(prompt.includes("Order Receipt"));
+      assert.ok(prompt.includes("Total paid: 42 EUR"));
     },
   },
   {

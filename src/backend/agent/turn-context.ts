@@ -100,7 +100,8 @@ export class TurnContext {
           ? sharedComputers
           : null
         : null;
-    if (sharedComputers !== undefined) this.#sharedComputers.set(threadId, sharedComputers);
+    if (command) this.#sharedComputers.delete(threadId);
+    else if (sharedComputers !== undefined) this.#sharedComputers.set(threadId, sharedComputers);
     const blocks = command
       ? []
       : [

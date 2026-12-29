@@ -127,13 +127,16 @@ function browserTakeoverExample(platform: NodeJS.Platform) {
 function computerUseStub(agent: AgentSummary, options: DeveloperInstructionOptions, platform: NodeJS.Platform): string {
   return [
     `Use ${COMPUTER_USE_MCP_SERVER_NAME} for every GUI task (never other desktop plugins; shell for CLI). Read ${COMPUTER_USE_GUIDE_URI} before first GUI action; stay in background, check action status, use element_token off main display, prefer shared chromeTabs.`,
+    options.agentCursorDrawn ? "OpenBot draws your cursor where you click or scroll." : "",
     options.computerUseInputRefused
       ? "Input refused: use accessibility actions or report read/screenshot only."
-      : options.computerUseOnWayland
-        ? "Wayland: no cursor drawn; video/foreground input may be unavailable."
-        : platform === "win32"
-          ? "Windows: use invoke_menu for menus; do not retry UIPI/admin blocks; on foreground_unavailable with HWND 0x0 (bring_to_front once to check) or BitBlt failed, skip foreground/desktop/x,y input and use element_token/set_value else ask user to keep RDP open/unminimized and Windows unlocked; verify Chromium screenshots."
-          : "",
+      : options.computerUseForegroundInput
+        ? "Desktop sends foreground clicks/keys automatically (do not set delivery_mode); on foreground_unavailable use accessibility actions else report."
+        : options.computerUseOnWayland
+          ? "Wayland: no cursor drawn; video/foreground input may be unavailable."
+          : platform === "win32"
+            ? "Windows: use invoke_menu for menus; do not retry UIPI/admin blocks; on foreground_unavailable with HWND 0x0 (bring_to_front once to check) or BitBlt failed, skip foreground/desktop/x,y input and use element_token/set_value else ask user to keep RDP open/unminimized and Windows unlocked; verify Chromium screenshots."
+            : "",
     agent.provider === "pi" || isKeyOnlyProvider(agent.provider) ? piComputerUseGuideStep() : "",
     agent.provider === "opencode" ? "If guide unreadable: list_windows, get_window_state, act by element_token." : "",
     agent.provider === "antigravity" && options.deferredMcpServers?.includes(COMPUTER_USE_MCP_SERVER_NAME)
@@ -705,7 +708,7 @@ export function isTurnContextBlock(text: string): boolean {
 
 export function withoutTurnContext(text: string): string {
   return text.replace(
-    /^(?:<(openbot_api_reference|openbot_saved_memories|openbot_saved_memories_update|openbot_section_teammates|openbot_agent_instructions|openbot_saved_logins|openbot_agent_context|openbot_turn_style|openbot_reply_language|openbot_steer|openbot_background_wake|openbot_session_reload|openbot_repeated_request|openbot_continued_request|openbot_declined_action|openbot_stop|openbot_stopped_programs|openbot_local_time)>\n[\s\S]*?\n<\/\1>\n*)+/u,
+    /^(?:<(openbot_api_reference|openbot_saved_memories|openbot_saved_memories_update|openbot_section_teammates|openbot_agent_instructions|openbot_saved_logins|openbot_agent_context|openbot_shared_computers|openbot_turn_style|openbot_reply_language|openbot_steer|openbot_background_wake|openbot_session_reload|openbot_repeated_request|openbot_continued_request|openbot_declined_action|openbot_stop|openbot_stopped_programs|openbot_lost_background_work|openbot_local_time)>\n[\s\S]*?\n<\/\1>\n*)+/u,
     "",
   );
 }
@@ -890,6 +893,11 @@ export function developerInstructionParts(
       ...(options.mcpApps
         ? [
             "Prefer connected MCP servers over browser/suggest_marketplace_app; call openbot.test_mcp_server on auth/connection errors. Confirm paid app-credit media in one openbot.ask_ui card. MCP views/forms do not render in chat—include output directly.",
+          ]
+        : []),
+      ...(options.higgsfieldApp
+        ? [
+            "Higgsfield: for contest projects where get_project/get_project_brief says not found, use root folder id (=project id) via get_folder, attach_project_assets (video_input for video), and params.folder_id on generate (never generate without it if refused); confirm via list_project_assets.",
           ]
         : []),
       ...(options.deferredMcpServers?.length

@@ -91,9 +91,6 @@ export function backgroundTaskLanguageReminder(channel: boolean): string {
 export const ROUTINE_LANGUAGE_LINE =
   "Write all user text in the routine's named language, else your instructions' language, else the user's chat language, else the routine task's language.";
 
-export const ROUTINE_REPORT_FORMAT_LINE =
-  "Lead with items needing the user (decision, action, reply, problem), then at most 3 short points of what is new. Skip steps, empty checks, and unchanged items. Exception: if asked for current status, report the full short status unless told to report only changes. Add detail only if requested.";
-
 export const TEAMMATE_RESULT_FORMAT_LINE =
   "Lead with what needs the user, then the result in at most 3 short points. Skip teammate steps, empty checks, and internal chat. Give requested content (text, list, table) in full; add detail only if asked.";
 
