@@ -314,6 +314,7 @@ import {
   EMAIL_TOOL_NAMES,
   type EmailToolContext,
   emailSendCardSpec,
+  emailSendFailure,
   writeWorkspaceFile,
 } from "./email-tool";
 import { handleExternalMemoryTool } from "./external-memory";
@@ -1959,6 +1960,9 @@ export class OpenBotToolRouter {
       );
     const prepared = params.tool === "read_health" ? healthReadRequest(params) : healthWriteRequest(params);
     if ("error" in prepared) return openBotToolFailure(`${prepared.error}\nCorrect the arguments and retry.`);
+    if (request.signal?.aborted || !client.running) return null;
+    const repeated = this.#attention.repeatedHealthCall(agentId, threadId, params.turnId, prepared.health);
+    if (repeated) return repeated;
     const spec = healthFormSpec(prepared.reason, prepared.health);
     if (!spec) return openBotToolFailure("OpenBot could not show this card. Use a shorter reason and retry.");
     this.#attention.surfaceUiBlock(client, request, { blockId: randomUUID(), spec, health: prepared.health });
@@ -2090,6 +2094,7 @@ export class OpenBotToolRouter {
           members: true,
           run: (responder) =>
             responder?.automatic ? this.#email.sendWithoutAsking(agentId, letter) : this.#email.send(letter),
+          failure: emailSendFailure,
           ...(automatic
             ? {}
             : {
